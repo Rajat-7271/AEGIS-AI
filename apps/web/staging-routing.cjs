@@ -15,7 +15,13 @@ function configureStaging(env) {
     'API_URL', 'INTERNAL_API_URL', 'REALTIME_URL', 'AGENTS_URL', 'FUSION_URL', 'ENRICHMENT_URL',
     'OSQUERY_TLS_URL', 'HONEYTOKENS_URL', 'PURPLE_TEAM_URL',
   ];
+  // Vercel's generated deployment domains describe the console itself. They
+  // are never read as backend targets by this application.
+  const vercelConsoleDomains = new Set([
+    'NEXT_PUBLIC_VERCEL_URL', 'NEXT_PUBLIC_VERCEL_BRANCH_URL', 'NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL',
+  ]);
   for (const key of Object.keys(env)) {
+    if (vercelConsoleDomains.has(key)) continue;
     if ((backendKeys.includes(key) || (key.startsWith('NEXT_PUBLIC_') && (key.endsWith('_URL') || key.endsWith('_API')))) && env[key]) {
       throw new Error(`Inherited backend routing forbidden in staging: ${key}`);
     }
