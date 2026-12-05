@@ -35,3 +35,31 @@ The separate `aegis-windows-accept` project used fresh PostgreSQL, Redis, Kafka,
 - A headless browser using a real analyst login session rendered the critical alert detail and the title in the Alerts list after selecting the Alerts tab.
 
 The existing laptop services were left running. The acceptance containers were stopped with all five project volumes preserved. All fixtures and credentials used for the run belonged to the isolated project. The six receipt-dashboard edits were confirmed in their original worktree.
+
+## Receipt dashboard and detection consolidation
+
+The local `feat/windows-receipt-detection` branch starts at `44b7f85`. It incorporates the six pending receipt-dashboard edits from the original worktree. The receipt API requests the event-ID breakdown explicitly, validates its totals, and keeps its existing tenant and permission checks. The receiver reads the totals and breakdown from one database snapshot. The Connectors view uses the versioned API route and reports stored receipts and queue configuration.
+
+The collector still advances its upload checkpoint after a durable receipt acknowledgement. With delivery enabled, the v2 receiver enrolls new receipts in the same PostgreSQL transaction that stores them. The queue keeps the receiver's device restriction and binds each row to the configured tenant and connector. Exact replays preserve the original row and delivery ID. Earlier receipts stay outside the queue, including when the collector replays them after enrollment is enabled.
+
+The bounded delivery command sends metadata through the existing authenticated ingest batch endpoint, which normalizes the event for Kafka and Fusion. It forwards a numeric event ID, a normalized timestamp, a per-connector device pseudonym and an opaque `windows-receipt-v2:` identity. It marks these events with `synthetic: false` and `provenance: windows_security_receipt`. The original hostname, device identifier, epoch, record number, provider and raw receipt are kept in the receipt store. The separate loopback fixture bridge retains its `windows-v2:` identity and `synthetic: true` marker.
+
+### Local configuration and delivery
+
+Apply the updated `tools/windows/staging_postgres_epoch_schema.sql` to an authorized staging database before running the updated WSGI receiver. On the receiver and delivery command, use the same `AEGIS_WINDOWS_DEVICE_ID`, `AEGIS_WINDOWS_STAGING_DATABASE_URL`, `AEGIS_WINDOWS_STAGING_TENANT_ID`, and `AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID`. Use one dedicated connector UUID per device. The tenant must match the status API's staging tenant and the ingest credential's tenant. With the connector setting absent, receipts are stored without enrollment.
+
+On the delivery command only, set `AEGIS_WINDOWS_RECEIPT_INGEST_URL` to the approved ingest HTTPS URL ending in `/v1/ingest/batch`, or use literal loopback HTTP in a disposable test. Set `AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN` to a tenant-bound ingest credential. Invoke delivery explicitly in an authorized environment.
+
+```powershell
+python tools/windows/receipt_detection_bridge.py --deliver-receipts --limit 20
+```
+
+A failed request leaves the row queued and stops that invocation. A later invocation retries it with the same identity. A lost acknowledgement after ingest accepted the event can cause redelivery. Queue status describes configuration, while a delivery acknowledgement describes ingest acceptance. The command is intentionally bounded and has no scheduler or automatic backfill.
+
+### Verification and remaining work
+
+- The focused receiver, collector, uploader and synthetic bridge suite passed 43 tests with disposable PostgreSQL 16. The real WSGI HTTP test exercised receipt auth, replay, restricted role access, receipt counts, device/tenant/connector delivery filters, payload minimization and retry after ingest rejection. A negative control that suppressed queue enrollment made the regression fail at the first expected delivery.
+- Nine receipt status API tests passed using a separate non-owner PostgreSQL login. Eight Connectors component tests passed using cached frontend dependencies.
+- Targeted Go ingest authorization and normalization tests passed, including receipt identity and provenance serialization. Both compiled Fusion rule cases passed through the refactored synthetic transport. Pinned Ruff and whitespace checks passed.
+- Docker Engine 29.9.2 was reachable from regular Windows PowerShell. A bounded probe from cached Docker images found IPv6 network-unreachable errors and no IPv4 address from container DNS for the Python index, Python file host and Alpine package repository. A fresh application build was not attempted with those dependencies unavailable.
+- The consolidation used synthetic fixtures. The receipt delivery HTTP sink was controlled for the regression. Actual receipt-path Kafka, Fusion, alert persistence and browser acceptance remain unverified. The previous synthetic live acceptance was not rerun. No genuine endpoint data was collected or sent.
