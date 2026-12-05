@@ -13,63 +13,66 @@ overrides:
   image-size: '>=2.0.4 <3'
   shell-quote: '>=1.11.0'
   source-map-js: '>=1.2.2'
+  cross-spawn@7: '>=7.1.0 <8'
+  tar@7: '>=8.0.2 <9'
+  ws@6: '>=6.2.7 <7'
+  ws@7: '>=7.5.14 <8'
+  ws@8: '>=8.23.0 <9'
 
-importers:
+dependencies:
+  '@aisoc/sdk':
+    specifier: file:../../packages/sdk-ts
+    version: file:../../packages/sdk-ts(typescript@6.0.3)
+  expo:
+    specifier: ^54.0.0
+    version: 54.0.37(@babel/core@7.29.7)(@expo/metro-runtime@6.1.2)(expo-router@6.0.24)(react-native@0.81.4)(react@19.1.0)(typescript@6.0.3)
+  expo-constants:
+    specifier: ^18.0.0
+    version: 18.0.14(expo@54.0.37)(react-native@0.81.4)
+  expo-device:
+    specifier: ^8.0.0
+    version: 8.0.10(expo@54.0.37)
+  expo-linking:
+    specifier: ^8.0.0
+    version: 8.0.12(expo@54.0.37)(react-native@0.81.4)(react@19.1.0)
+  expo-local-authentication:
+    specifier: ^17.0.0
+    version: 17.0.9(expo@54.0.37)
+  expo-notifications:
+    specifier: ^0.32.0
+    version: 0.32.17(expo@54.0.37)(react-native@0.81.4)(react@19.1.0)(typescript@6.0.3)
+  expo-router:
+    specifier: ^6.0.0
+    version: 6.0.24(@expo/metro-runtime@6.1.2)(@types/react@19.1.17)(expo-constants@18.0.14)(expo-linking@8.0.12)(expo@54.0.37)(react-dom@19.3.1)(react-native-safe-area-context@5.6.2)(react-native-screens@4.16.0)(react-native@0.81.4)(react@19.1.0)
+  expo-secure-store:
+    specifier: ^15.0.0
+    version: 15.0.8(expo@54.0.37)
+  expo-status-bar:
+    specifier: ^3.0.0
+    version: 3.0.9(react-native@0.81.4)(react@19.1.0)
+  react:
+    specifier: 19.1.0
+    version: 19.1.0
+  react-native:
+    specifier: 0.81.4
+    version: 0.81.4(@babel/core@7.29.7)(@types/react@19.1.17)(react@19.1.0)
+  react-native-safe-area-context:
+    specifier: ~5.6.0
+    version: 5.6.2(react-native@0.81.4)(react@19.1.0)
+  react-native-screens:
+    specifier: ~4.16.0
+    version: 4.16.0(react-native@0.81.4)(react@19.1.0)
 
-  .:
-    dependencies:
-      '@aisoc/sdk':
-        specifier: file:../../packages/sdk-ts
-        version: file:../../packages/sdk-ts(typescript@6.0.3)
-      expo:
-        specifier: ^54.0.0
-        version: 54.0.37(@babel/core@7.29.7)(@expo/metro-runtime@6.1.2)(expo-router@6.0.24)(react-native@0.81.4)(react@19.1.0)(typescript@6.0.3)
-      expo-constants:
-        specifier: ^18.0.0
-        version: 18.0.14(expo@54.0.37)(react-native@0.81.4)
-      expo-device:
-        specifier: ^8.0.0
-        version: 8.0.10(expo@54.0.37)
-      expo-linking:
-        specifier: ^8.0.0
-        version: 8.0.12(expo@54.0.37)(react-native@0.81.4)(react@19.1.0)
-      expo-local-authentication:
-        specifier: ^17.0.0
-        version: 17.0.9(expo@54.0.37)
-      expo-notifications:
-        specifier: ^0.32.0
-        version: 0.32.17(expo@54.0.37)(react-native@0.81.4)(react@19.1.0)(typescript@6.0.3)
-      expo-router:
-        specifier: ^6.0.0
-        version: 6.0.24(@expo/metro-runtime@6.1.2)(@types/react@19.1.17)(expo-constants@18.0.14)(expo-linking@8.0.12)(expo@54.0.37)(react-dom@19.3.1)(react-native-safe-area-context@5.6.2)(react-native-screens@4.16.0)(react-native@0.81.4)(react@19.1.0)
-      expo-secure-store:
-        specifier: ^15.0.0
-        version: 15.0.8(expo@54.0.37)
-      expo-status-bar:
-        specifier: ^3.0.0
-        version: 3.0.9(react-native@0.81.4)(react@19.1.0)
-      react:
-        specifier: 19.1.0
-        version: 19.1.0
-      react-native:
-        specifier: 0.81.4
-        version: 0.81.4(@babel/core@7.29.7)(@types/react@19.1.17)(react@19.1.0)
-      react-native-safe-area-context:
-        specifier: ~5.6.0
-        version: 5.6.2(react-native@0.81.4)(react@19.1.0)
-      react-native-screens:
-        specifier: ~4.16.0
-        version: 4.16.0(react-native@0.81.4)(react@19.1.0)
-    devDependencies:
-      '@types/react':
-        specifier: ~19.1.0
-        version: 19.1.17
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      vitest:
-        specifier: ^4.1.11
-        version: 4.1.11(vite@8.3.4)
+devDependencies:
+  '@types/react':
+    specifier: ~19.1.0
+    version: 19.1.17
+  typescript:
+    specifier: ^6.0.3
+    version: 6.0.3
+  vitest:
+    specifier: ^4.1.11
+    version: 4.1.11(vite@8.3.4)
 
 packages:
 
@@ -1181,11 +1184,11 @@ packages:
       source-map-support: 0.5.21
       stacktrace-parser: 0.1.11
       structured-headers: 0.4.1
-      tar: 7.5.22
+      tar: 8.1.3
       terminal-link: 2.1.1
       undici: 6.29.1
       wrap-ansi: 7.0.0
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - graphql
@@ -1492,7 +1495,7 @@ packages:
     resolution: {integrity: sha512-eb9xxd/LbuEGSdua4NumCu/McVB9EM+F/JxB9pWgnERw4HQ9XyTNH1KapG6oqLWR8TuRK2LQfzJlmNi94CVobw==}
     engines: {node: '>=12'}
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
     dev: false
 
   /@expo/sudo-prompt@9.3.2:
@@ -1526,13 +1529,6 @@ packages:
 
   /@ide/backoff@1.0.0:
     resolution: {integrity: sha512-F0YfUDjvT+Mtt/R4xdl2X0EYCHMMiJqNLdxHD++jDT5ydEFIyqbCHh51Qx2E211dgZprPKhV7sHmnXKpLuvc5g==}
-    dev: false
-
-  /@isaacs/fs-minipass@4.0.1:
-    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
-    engines: {node: '>=18.0.0'}
-    dependencies:
-      minipass: 7.1.3
     dev: false
 
   /@isaacs/ttlcache@1.4.1:
@@ -2209,7 +2205,7 @@ packages:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3
-      ws: 6.2.6
+      ws: 6.2.7
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -2230,7 +2226,7 @@ packages:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3
-      ws: 6.2.6
+      ws: 6.2.7
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -3216,11 +3212,6 @@ packages:
       supports-color: 7.2.0
     dev: false
 
-  /chownr@3.0.0:
-    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
-    engines: {node: '>=18'}
-    dev: false
-
   /chrome-launcher@0.15.2:
     resolution: {integrity: sha512-zdLEwNo3aUVzIhKhTtXfxhdvZhUghrnmkvcAq2NoDd+LeOHKf03H5jwZ8T/STsAlzyALkBVK552iaG1fGf1xVQ==}
     engines: {node: '>=12.13.0'}
@@ -3395,8 +3386,8 @@ packages:
       browserslist: 4.29.0
     dev: false
 
-  /cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  /cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
     dependencies:
       path-key: 3.1.1
@@ -5077,7 +5068,7 @@ packages:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.13
+      ws: 7.5.14
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -5126,7 +5117,7 @@ packages:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.13
+      ws: 7.5.14
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -5204,13 +5195,6 @@ packages:
   /minipass@7.1.3:
     resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
     engines: {node: '>=16 || 14 >=14.17'}
-    dev: false
-
-  /minizlib@3.1.0:
-    resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
-    engines: {node: '>= 18'}
-    dependencies:
-      minipass: 7.1.3
     dev: false
 
   /mkdirp@1.0.4:
@@ -5621,7 +5605,7 @@ packages:
     resolution: {integrity: sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA==}
     dependencies:
       shell-quote: 1.12.0
-      ws: 7.5.13
+      ws: 7.5.14
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -5735,7 +5719,7 @@ packages:
       semver: 7.8.5
       stacktrace-parser: 0.1.11
       whatwg-fetch: 3.6.20
-      ws: 6.2.6
+      ws: 6.2.7
       yargs: 17.7.3
     transitivePeerDependencies:
       - '@babel/core'
@@ -6263,15 +6247,9 @@ packages:
     engines: {node: '>= 0.4'}
     dev: false
 
-  /tar@7.5.22:
-    resolution: {integrity: sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==}
-    engines: {node: '>=18'}
-    dependencies:
-      '@isaacs/fs-minipass': 4.0.1
-      chownr: 3.0.0
-      minipass: 7.1.3
-      minizlib: 3.1.0
-      yallist: 5.0.0
+  /tar@8.1.3:
+    resolution: {integrity: sha512-fHIMw03Uyq1N9ZKZhNjz3lEgr/vvZ8FtkVMxkXVSNFnNGZiSeEelLsP3RkVEq8kZbyT7u8schJSKAuMZpyOIEg==}
+    engines: {node: '>=22'}
     dev: false
 
   /terminal-link@2.1.1:
@@ -6738,8 +6716,8 @@ packages:
       signal-exit: 3.0.7
     dev: false
 
-  /ws@6.2.6:
-    resolution: {integrity: sha512-XTrf1gv7kXoVf1hbC3PAyAiPgR8Wz1blcrYIjEsUmr08BLksT41R8KbjmS9408C2ERx7v1JDLD/BkpLEttjfKA==}
+  /ws@6.2.7:
+    resolution: {integrity: sha512-Zf1UJBlTF9DUHCi6LG990YXwa3modcX6VsSQbZPzdp45f5aqSVmzMFJL+SliIpb4M719yQGYIw5D3CKYEmmB3g==}
     peerDependencies:
       bufferutil: ^4.0.1
       utf-8-validate: ^5.0.2
@@ -6752,8 +6730,8 @@ packages:
       async-limiter: 1.0.1
     dev: false
 
-  /ws@7.5.13:
-    resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
+  /ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6765,8 +6743,8 @@ packages:
         optional: true
     dev: false
 
-  /ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+  /ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6811,11 +6789,6 @@ packages:
 
   /yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
-    dev: false
-
-  /yallist@5.0.0:
-    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
-    engines: {node: '>=18'}
     dev: false
 
   /yaml@2.9.1:
