@@ -219,3 +219,36 @@ async def test_timeout_writes_the_terminal_status_to_the_ledger_row(
     assert call["tenant_id"] == tenant_uuid
     assert str(call["run_id"]) == run_id, "the ledger row closed must be the one the endpoint opened"
     assert call.get("error"), "the ledger row must carry the reason"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ([], "failed"),
+        ([{"type": "done", "state": {"status": "failed", "error": "Provider unavailable"}}], "failed"),
+        ([{"type": "done", "state": {"status": "completed", "report_md": "Fixture report"}}], "completed"),
+    ],
+)
+async def test_stream_outcome_matches_the_run_state(events, expected, run_entry, monkeypatch):
+    async def stream(**_kwargs):
+        for event in events:
+            yield event
+
+    async def resolve_tenant(_tenant_ref):
+        return None
+
+    monkeypatch.setattr(investigate_mod, "_investigate_stream", stream)
+    monkeypatch.setattr(investigate_mod, "_emit_event", _noop_emit)
+    monkeypatch.setattr(investigate_mod.ledger, "resolve_tenant", resolve_tenant)
+    run_id, entry = run_entry
+
+    await _drive(run_id)
+
+    assert entry["status"] == expected
+    assert entry["completed_at"]
+    if expected == "failed":
+        assert entry["error"]
+        assert "report_md" not in entry
+    else:
+        assert entry["report_md"] == "Fixture report"

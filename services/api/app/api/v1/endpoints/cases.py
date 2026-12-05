@@ -1502,14 +1502,25 @@ async def update_task(
 
 async def _agents_proxy(method: str, path: str, **kwargs: Any) -> httpx.Response:
     safe_path = _validate_agents_path(path)
-    url = f"{_AGENTS_URL}{safe_path}"
+    # Internal hostport discovery can omit the scheme.
+    origin = _AGENTS_URL.strip().rstrip("/")
+    if "://" not in origin:
+        origin = f"http://{origin}"
+    url = f"{origin}{safe_path}"
     timeout = kwargs.pop("timeout", 30.0)
     headers = dict(kwargs.pop("headers", None) or {})
     if _AGENTS_SERVICE_TOKEN:
         headers.setdefault("Authorization", f"Bearer {_AGENTS_SERVICE_TOKEN}")
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            return await client.request(method, url, headers=headers, **kwargs)
+            response = await client.request(method, url, headers=headers, **kwargs)
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            logger.warning("agents_proxy.service_authentication_failed")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The investigation service rejected the API service credential.",
+            )
+        return response
     except httpx.HTTPError as exc:
         logger.exception(
             "agents_proxy.request_failed",
@@ -1520,7 +1531,7 @@ async def _agents_proxy(method: str, path: str, **kwargs: Any) -> httpx.Response
         )
         raise HTTPException(
             status_code=503,
-            detail=f"Agents service unavailable: {exc}",
+            detail="Agents service unavailable.",
         ) from exc
 
 
@@ -1664,7 +1675,25 @@ async def case_investigate(
     # truncation counts. Reuse that canonical payload rather than issuing a
     # second, narrower query that discarded all but full_log and the newest
     # three alerts.
-    raw_alert_payload = raw_alert
+    resp = await _agents_proxy(
+        "POST",
+        f"/api/v1/cases/{cid}/investigate",
+        json={
+            "alert_summary": summary,
+            "raw_alert": raw_alert,
+            "tenant_id": str(user.tenant_id),
+        },
+        headers={"X-AiSOC-Tenant-ID": str(user.tenant_id)},
+    )
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    try:
+        launch = resp.json()
+        uuid.UUID(launch["run_id"])
+        if launch["case_id"] != str(cid) or launch["status"] != "running":
+            raise ValueError("Invalid investigation launch acknowledgement")
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise HTTPException(status_code=502, detail="The investigation service returned an invalid launch response.") from exc
 
     # Launching an agent investigation IS an analyst action: advance
     # new/triaged cases to 'investigating' in the same request so the
@@ -1682,8 +1711,9 @@ async def case_investigate(
         if st_row and _forward_to_investigating_ok(st_row.status):
             await db.execute(
                 text(
-                    "UPDATE aisoc_cases SET status = 'investigating', updated_at = :now WHERE id = :id AND tenant_id = :tenant_id"
-                ).bindparams(id=cid, tenant_id=user.tenant_id, now=datetime.now(UTC))
+                    "UPDATE aisoc_cases SET status = 'investigating', updated_at = :now "
+                    "WHERE id = :id AND tenant_id = :tenant_id AND status = :previous_status"
+                ).bindparams(id=cid, tenant_id=user.tenant_id, now=datetime.now(UTC), previous_status=st_row.status)
             )
             await db.commit()
     except Exception:  # noqa: BLE001 — never block the launch on the status bump
@@ -1719,19 +1749,7 @@ async def case_investigate(
             await db.rollback()
             logger.warning("investigate.launch.alerts_advance_failed case_id=%s", cid, exc_info=True)
 
-    resp = await _agents_proxy(
-        "POST",
-        f"/api/v1/cases/{cid}/investigate",
-        json={
-            "alert_summary": summary,
-            "raw_alert": raw_alert_payload,
-            "tenant_id": str(user.tenant_id),
-        },
-        headers={"X-AiSOC-Tenant-ID": str(user.tenant_id)},
-    )
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
-    return resp.json()
+    return launch
 
 
 @router.get("/{case_id}/investigations", summary="List investigation runs for a case")

@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     clickhouse_port: int = Field(default=9000, alias="CLICKHOUSE_PORT")
     clickhouse_database: str = Field(default="aisoc", alias="CLICKHOUSE_DATABASE")
     clickhouse_user: str = Field(default="default", alias="CLICKHOUSE_USER")
+    clickhouse_secure: bool = Field(default=False, alias="CLICKHOUSE_SECURE")
+    clickhouse_ca_certs: str = Field(default="", alias="CLICKHOUSE_CA_CERTS")
     clickhouse_password: str = Field(default="", alias="CLICKHOUSE_PASSWORD")
     lake_batch_size: int = Field(default=100, alias="AISOC_LAKE_BATCH_SIZE")
     lake_batch_max_age_seconds: float = Field(default=2.0, alias="AISOC_LAKE_BATCH_MAX_AGE_SECONDS")

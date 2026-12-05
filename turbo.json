@@ -7,6 +7,20 @@
       "env": ["API_URL"],
       "outputs": [".next/**", "dist/**", "build/**"]
     },
+    "@aisoc/web#build": {
+      "dependsOn": ["^build"],
+      "env": [
+        "API_URL",
+        "AGENTS_URL",
+        "NEXT_PUBLIC_AGENTS_URL",
+        "AISOC_STAGING_ONLY",
+        "AISOC_STAGING_API_URL",
+        "AISOC_STAGING_API_HOST",
+        "AISOC_STAGING_LAKE_READS",
+        "VERCEL_ENV"
+      ],
+      "outputs": [".next/**", "dist/**", "build/**"]
+    },
     "dev": {
       "cache": false,
       "persistent": true

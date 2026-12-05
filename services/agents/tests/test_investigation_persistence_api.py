@@ -332,7 +332,7 @@ def test_websocket_preserves_explicit_adhoc_investigation(setup_api, monkeypatch
     seen: list[dict[str, Any]] = []
 
     async def principal_for_tenant_a(_ws) -> TenantPrincipal:
-        return TenantPrincipal(tenant_ids=frozenset({TENANT_A}), subject="test")
+        return TenantPrincipal(tenant_ids=frozenset({TENANT_A}), subject="service", delegated=True)
 
     async def fake_adhoc_stream(**kwargs: Any):
         seen.append(kwargs)

@@ -1,0 +1,30 @@
+# New synthetic-only staging receiver. Review before creating a Blueprint.
+previews:
+  generation: 'off'
+services:
+  - type: web
+    name: aegis-windows-receipt-synthetic-staging
+    runtime: docker
+    plan: free
+    region: frankfurt
+    autoDeployTrigger: 'off'
+    branch: feat/windows-receipt-detection
+    dockerfilePath: ./tools/windows/Dockerfile.staging
+    dockerContext: ./tools/windows
+    envVars:
+      - key: AEGIS_WINDOWS_RECEIPT_ORIGIN
+        value: synthetic
+      - key: PGSSLROOTCERT
+        value: /etc/ssl/certs/ca-certificates.crt
+      - key: AEGIS_WINDOWS_DEVICE_ID
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_DATABASE_URL
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_TENANT_ID
+        sync: false
+      - key: AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_TOKEN
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_READ_TOKEN
+        sync: false

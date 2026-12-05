@@ -1,0 +1,9 @@
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+WORKDIR /app/tools/windows
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY staging-image-requirements.txt ./
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r staging-image-requirements.txt
+COPY staging_epoch_wsgi.py staging_receiver.py staging_postgres_epoch_receiver.py source_epoch_contract.py ./
+COPY receipt_detection_bridge.py windows_ingest_delivery.py operational_events.json ./
+USER 10001
+CMD ["gunicorn", "staging_epoch_wsgi:application", "--workers", "1", "--threads", "4", "--timeout", "30"]

@@ -1,0 +1,9 @@
+[
+  {"channel":"System","provider":"Microsoft-Windows-Kernel-Power","event_id":41,"description":"Restart after an unclean shutdown"},
+  {"channel":"System","provider":"Microsoft-Windows-WER-SystemErrorReporting","event_id":1001,"description":"Restart after a system bugcheck"},
+  {"channel":"System","provider":"EventLog","event_id":6008,"description":"Previous shutdown was unexpected"},
+  {"channel":"System","provider":"Service Control Manager","event_id":7000,"description":"Service failed to start"},
+  {"channel":"System","provider":"Service Control Manager","event_id":7031,"description":"Service terminated unexpectedly"},
+  {"channel":"Application","provider":"Application Error","event_id":1000,"description":"Application crashed"},
+  {"channel":"Application","provider":"Application Hang","event_id":1002,"description":"Application stopped responding"}
+]

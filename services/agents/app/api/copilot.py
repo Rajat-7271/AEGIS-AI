@@ -319,7 +319,10 @@ async def _get_openai_reply(
             if is_gateway_alias(model):
                 detail = "Set AISOC_MODEL_PIN_COPILOT to an OpenRouter model ID that supports structured outputs."
                 return _fallback_reply(CALL_FAILED, model=model, detail=detail), "template", CALL_FAILED
-            options["provider"] = {"require_parameters": True, "allow_fallbacks": False}
+            provider: dict[str, Any] = {"require_parameters": True, "allow_fallbacks": False}
+            if model.endswith(":free"):
+                provider["max_price"] = {"prompt": 0, "completion": 0, "request": 0}
+            options["provider"] = provider
         elif at_bundled_gateway(resolve_base_url(model)):
             # Request-level LiteLLM router controls. The running gateway version
             # and any upstream provider retries are outside this client's control.
