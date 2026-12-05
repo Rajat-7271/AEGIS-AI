@@ -25,6 +25,17 @@ CREATE TABLE IF NOT EXISTS windows_pilot.security_events_v2 (
 );
 CREATE INDEX IF NOT EXISTS security_events_v2_received_at_idx
     ON windows_pilot.security_events_v2 (received_at DESC);
+-- Existing receipts remain outside the delivery queue.
+ALTER TABLE windows_pilot.security_events_v2
+    ADD COLUMN IF NOT EXISTS delivery_id uuid,
+    ADD COLUMN IF NOT EXISTS delivery_tenant uuid,
+    ADD COLUMN IF NOT EXISTS delivery_connector uuid,
+    ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+CREATE INDEX IF NOT EXISTS security_events_v2_delivery_idx
+    ON windows_pilot.security_events_v2 (device_id, delivery_tenant, delivery_connector, received_at, delivery_id)
+    WHERE delivery_id IS NOT NULL AND delivered_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS security_events_v2_delivery_id_idx
+    ON windows_pilot.security_events_v2 (delivery_id) WHERE delivery_id IS NOT NULL;
 ALTER TABLE windows_pilot.security_events_v2 ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS receiver_select ON windows_pilot.security_events_v2;
 CREATE POLICY receiver_select ON windows_pilot.security_events_v2 FOR SELECT
@@ -34,8 +45,16 @@ DROP POLICY IF EXISTS receiver_insert ON windows_pilot.security_events_v2;
 CREATE POLICY receiver_insert ON windows_pilot.security_events_v2 FOR INSERT
     TO windows_security_receiver
     WITH CHECK (device_id = current_setting('app.windows_device_id', true));
+DROP POLICY IF EXISTS receiver_ack_delivery ON windows_pilot.security_events_v2;
+CREATE POLICY receiver_ack_delivery ON windows_pilot.security_events_v2 FOR UPDATE
+    TO windows_security_receiver
+    USING (device_id = current_setting('app.windows_device_id', true) AND delivery_id IS NOT NULL
+           AND delivered_at IS NULL)
+    WITH CHECK (device_id = current_setting('app.windows_device_id', true) AND delivery_id IS NOT NULL
+                AND delivered_at IS NOT NULL);
 GRANT USAGE ON SCHEMA windows_pilot TO windows_security_receiver;
 GRANT SELECT, INSERT ON windows_pilot.security_events_v2 TO windows_security_receiver;
+GRANT UPDATE (delivered_at) ON windows_pilot.security_events_v2 TO windows_security_receiver;
 REVOKE ALL ON SCHEMA windows_pilot FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA windows_pilot FROM PUBLIC;
 COMMIT;

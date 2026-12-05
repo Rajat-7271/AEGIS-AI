@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID, uuid4
 
 from source_epoch_contract import validate_epoch_batch
 from staging_receiver import InvalidBatch
 
 INSERT_SQL = """
 INSERT INTO windows_pilot.security_events_v2
-    (device_id, channel, source_epoch, computer, record_id, event_id, event_json)
-VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+    (device_id, channel, source_epoch, computer, record_id, event_id, event_json,
+     delivery_id, delivery_tenant, delivery_connector)
+VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
 ON CONFLICT (device_id, channel, source_epoch, computer, record_id) DO NOTHING
 RETURNING record_id
 """
@@ -23,7 +25,7 @@ WHERE device_id=%s AND channel=%s AND source_epoch=%s
 """
 
 
-def accept_epoch_batch_postgres(connection: Any, payload: object) -> dict:
+def accept_epoch_batch_postgres(connection: Any, payload: object, *, delivery_binding: tuple[UUID, UUID] | None = None) -> dict:
     """Commit an entire v2 batch before acknowledging its last record."""
     (device, channel, epoch), events = validate_epoch_batch(payload)
     # A savepoint inside a caller-owned transaction is not durable acceptance.
@@ -36,7 +38,8 @@ def accept_epoch_batch_postgres(connection: Any, payload: object) -> dict:
                 system = event["System"]
                 key = (device, channel, epoch, system["Computer"], system["EventRecordID"])
                 serialized = json.dumps(event, sort_keys=True, separators=(",", ":"))
-                cursor.execute(INSERT_SQL, (*key, system["EventID"], serialized))
+                delivery = (uuid4(), *delivery_binding) if delivery_binding else (None, None, None)
+                cursor.execute(INSERT_SQL, (*key, system["EventID"], serialized, *delivery))
                 if cursor.fetchone() is not None:
                     continue
                 cursor.execute(LOOKUP_SQL, key)

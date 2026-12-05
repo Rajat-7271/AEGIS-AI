@@ -179,6 +179,30 @@ def test_invalid_configured_token_is_safe_service_error(client, monkeypatch, tok
             },
             200,
         ),
+        (
+            {
+                "events_received": 2,
+                "last_received_at": None,
+                "highest_record_id": 9,
+                "source_epochs": 1,
+                "scope": "staging_metadata",
+                "detection_pipeline": "queue_enabled",
+                "event_types": [{"event_id": 4624, "count": 2}],
+            },
+            200,
+        ),
+        (
+            {
+                "events_received": 2,
+                "last_received_at": None,
+                "highest_record_id": 9,
+                "source_epochs": 1,
+                "scope": "staging_metadata",
+                "detection_pipeline": "queue_enabled",
+                "event_types": [{"event_id": 4624, "count": 1}, {"event_id": 4624, "count": 1}],
+            },
+            503,
+        ),
         ({"configured": True, "events_received": 0}, 503),
         ([], 503),
     ],
@@ -188,6 +212,7 @@ def test_authorized_status_validates_upstream_contract(client, monkeypatch, body
     real_client = httpx.AsyncClient
 
     def transport(request):
+        assert request.headers["X-AEGIS-Receipt-Breakdown"] == "1"
         assert request.headers["Authorization"].startswith("Bearer synthetic-upstream-token-")
         return httpx.Response(200, json=body)
 

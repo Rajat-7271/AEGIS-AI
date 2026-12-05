@@ -64,3 +64,48 @@ func TestWindowsBridgeFullIdentitySurvivesNormalization(t *testing.T) {
 		t.Fatal("tenant IDs collided")
 	}
 }
+
+func TestWindowsReceiptProvenanceSurvivesNormalization(t *testing.T) {
+	n := newLenientNormalizer()
+	external := "windows-receipt-v2:44444444-4444-4444-8444-444444444444"
+	event, err := n.Normalize(&RawEvent{
+		ConnectorID:   "11111111-1111-4111-8111-111111111111",
+		ConnectorType: "windows_event",
+		SourceFormat:  "raw_json",
+		TenantID:      "22222222-2222-4222-8222-222222222222",
+		ReceivedAt:    "2026-11-13T00:00:00Z",
+		Payload: map[string]interface{}{
+			"source": "windows_event", "external_id": external,
+			"title": "Windows Security EventID 1102", "severity": "info", "event_id": 1102,
+			"hostname":   "windows-receipt-11111111-1111-4111-8111-111111111111",
+			"created_at": "2026-11-13T00:00:00+00:00",
+			"raw_event": map[string]interface{}{
+				"EventID": 1102, "synthetic": false, "provenance": "windows_security_receipt",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nested(t, event.OcsfEvent, "finding.uid"); got != external {
+		t.Fatalf("finding.uid = %v, want %s", got, external)
+	}
+	raw, ok := event.OcsfEvent["raw_data"].(string)
+	if !ok {
+		t.Fatal("missing normalized raw_data")
+	}
+	var fields struct {
+		EventID int `json:"event_id"`
+		Receipt struct {
+			Synthetic  *bool  `json:"synthetic"`
+			Provenance string `json:"provenance"`
+		} `json:"raw_event"`
+	}
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.EventID != 1102 || fields.Receipt.Synthetic == nil || *fields.Receipt.Synthetic ||
+		fields.Receipt.Provenance != "windows_security_receipt" {
+		t.Fatalf("missing receipt provenance or event code: %s", raw)
+	}
+}

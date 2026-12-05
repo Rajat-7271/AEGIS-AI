@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-from synthetic_detection_bridge import NoRedirect, SyntheticBridge
+from synthetic_detection_bridge import SyntheticBridge
+from windows_ingest_delivery import NoRedirect
 
 ALERT_TITLE = "Windows Event Log Cleared"
 ALERTS_PATH = "/api/v1/alerts"

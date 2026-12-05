@@ -13,6 +13,7 @@ import threading
 import time
 from collections import deque
 
+from receipt_detection_bridge import configured_binding
 from source_epoch_contract import SourceIdentityError
 from staging_postgres_epoch_receiver import accept_epoch_batch_postgres
 from staging_receiver import MAX_REQUEST_BYTES, InvalidBatch, authorize
@@ -72,6 +73,7 @@ def application(environ, start_response):
 
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
                 with conn.transaction(), conn.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
                     cursor.execute(
                         "SELECT count(*),max(received_at),max(record_id),count(DISTINCT source_epoch) "
@@ -79,16 +81,27 @@ def application(environ, start_response):
                         (device,),
                     )
                     count, received, record, epochs = cursor.fetchone()
+                    extra = {}
+                    # Older status clients require the original exact response schema.
+                    wants_breakdown = environ.get("HTTP_X_AEGIS_RECEIPT_BREAKDOWN") == "1"
+                    if wants_breakdown:
+                        cursor.execute(
+                            "SELECT event_id, count(*) FROM windows_pilot.security_events_v2 "
+                            "WHERE device_id=%s GROUP BY event_id ORDER BY event_id",
+                            (device,),
+                        )
+                        extra["event_types"] = [{"event_id": event_id, "count": total} for event_id, total in cursor.fetchall()]
             return _reply(
                 start_response,
                 "200 OK",
                 {
+                    **extra,
                     "events_received": count,
                     "last_received_at": received.isoformat() if received else None,
                     "highest_record_id": record,
                     "source_epochs": epochs,
                     "scope": "staging_metadata",
-                    "detection_pipeline": "not_connected",
+                    "detection_pipeline": "queue_enabled" if wants_breakdown and configured_binding() else "not_connected",
                 },
             )
         except Exception:
@@ -102,6 +115,7 @@ def application(environ, start_response):
                     cursor.execute(
                         "SELECT has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'SELECT') "
                         "AND has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'INSERT') "
+                        "AND has_column_privilege(current_user, 'windows_pilot.security_events_v2', 'delivered_at', 'UPDATE') "
                         "AND pg_has_role(current_user, 'windows_security_receiver', 'USAGE') "
                         "AND NOT r.rolsuper AND NOT r.rolbypassrls "
                         "AND c.relrowsecurity AND c.relowner <> r.oid "
@@ -185,8 +199,12 @@ def application(environ, start_response):
         validate_epoch_batch(payload)
         import psycopg
 
+        try:
+            binding = configured_binding()
+        except ValueError:
+            return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
-            result = accept_epoch_batch_postgres(conn, payload)
+            result = accept_epoch_batch_postgres(conn, payload, delivery_binding=binding)
     except (InvalidBatch, SourceIdentityError, ValueError, UnicodeError):
         return _reply(start_response, "400 Bad Request", {"error": "invalid_batch"})
     except Exception:
