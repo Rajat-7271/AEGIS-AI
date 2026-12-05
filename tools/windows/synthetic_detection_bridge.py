@@ -106,11 +106,15 @@ class SyntheticBridge:
             ).fetchone()
         if not row:
             return False
+        event = json.loads(row[1])
+        # The compiled rules use the numeric event code, while Windows records
+        # use EventID. Project it at delivery so previously queued rows replay.
+        event["event_id"] = event["raw_event"]["EventID"]
         payload = {
             "connector_id": connector,
             "connector_type": "windows_event",
             "source_format": "raw_json",
-            "events": [json.loads(row[1])],
+            "events": [event],
         }
         request = Request(
             endpoint,

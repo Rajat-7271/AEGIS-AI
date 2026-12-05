@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Synthetic metadata only: no claim of detection or downstream deduplication.
+// Preserve the synthetic metadata consumed by fusion and the replay-stable identity.
 func TestWindowsBridgeFullIdentitySurvivesNormalization(t *testing.T) {
 	n := newLenientNormalizer()
 	identity := []interface{}{"synthetic-device", "Security", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "synthetic-host", 1}
@@ -22,7 +22,7 @@ func TestWindowsBridgeFullIdentitySurvivesNormalization(t *testing.T) {
 			ReceivedAt: "2026-11-13T00:00:00Z",
 			Payload: map[string]interface{}{
 				"source": "windows_event", "external_id": external,
-				"title": "Synthetic Windows Security EventID 1102", "severity": "info",
+				"title": "Synthetic Windows Security EventID 1102", "severity": "info", "event_id": 1102,
 				"hostname": parts[3], "created_at": "2026-11-13T00:00:00Z",
 				"raw_event": map[string]interface{}{"EventID": 1102, "Channel": "Security", "synthetic": true, "receipt_identity": parts},
 			},
@@ -32,6 +32,19 @@ func TestWindowsBridgeFullIdentitySurvivesNormalization(t *testing.T) {
 		}
 		if got := nested(t, event.OcsfEvent, "finding.uid"); got != external {
 			t.Fatalf("finding.uid = %v, want %s", got, external)
+		}
+		rawData, ok := event.OcsfEvent["raw_data"].(string)
+		if !ok {
+			t.Fatal("missing normalized raw_data")
+		}
+		var detectionFields struct {
+			EventID int `json:"event_id"`
+		}
+		if err := json.Unmarshal([]byte(rawData), &detectionFields); err != nil {
+			t.Fatal(err)
+		}
+		if detectionFields.EventID != 1102 {
+			t.Fatalf("raw_data event_id = %d, want 1102", detectionFields.EventID)
 		}
 		return event
 	}
