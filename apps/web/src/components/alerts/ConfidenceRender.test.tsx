@@ -18,14 +18,14 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
-import type { Alert } from '@/lib/api';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ApiError, type Alert } from '@/lib/api';
 
-const swrState = vi.hoisted(() => ({ data: undefined as unknown, isLoading: false }));
+const swrState = vi.hoisted(() => ({ data: undefined as unknown, isLoading: false, error: undefined as unknown, mutate: vi.fn() }));
 
 vi.mock('swr', () => ({
   __esModule: true,
-  default: () => ({ data: swrState.data, error: undefined, isLoading: swrState.isLoading, mutate: vi.fn() }),
+  default: () => ({ data: swrState.data, error: swrState.error, isLoading: swrState.isLoading, mutate: swrState.mutate }),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -75,6 +75,8 @@ const ALERT: Alert = {
 beforeEach(() => {
   swrState.data = ALERT;
   swrState.isLoading = false;
+  swrState.error = undefined;
+  swrState.mutate.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => cleanup());
@@ -128,5 +130,46 @@ describe('a factor that argued against the verdict reads as negative', () => {
 
     // 0.30 / 0.40 = 75%
     expect(widths).toContain('75%');
+  });
+});
+
+describe('alert detail failures', () => {
+  it('offers a retry for a temporary failure', () => {
+    swrState.data = undefined;
+    swrState.error = new ApiError('Service unavailable', 503, '');
+    render(<AlertDetailView alertId="a1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(swrState.mutate).toHaveBeenCalledOnce();
+  });
+
+  it('shows the loading message while the first request is in flight', () => {
+    swrState.data = undefined;
+    swrState.isLoading = true;
+    render(<AlertDetailView alertId="a1" />);
+
+    expect(screen.getByText('Loading alert...')).toBeInTheDocument();
+  });
+
+  it.each([
+    [404, 'Alert not found.'],
+    [403, 'You do not have access to this alert.'],
+    [503, 'Could not load this alert.'],
+  ])('shows an error for HTTP %s after the request settles', (status, message) => {
+    swrState.data = undefined;
+    swrState.error = new ApiError('Private API response', status, 'Private response body');
+    render(<AlertDetailView alertId="a1" />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText('Loading alert...')).toBeNull();
+    expect(screen.queryByText('Private API response')).toBeNull();
+  });
+
+  it('hides cached alert content if access is denied during revalidation', () => {
+    swrState.error = new ApiError('Alert not found', 404, '');
+    render(<AlertDetailView alertId="a1" />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Alert not found.');
+    expect(screen.queryByText(ALERT.title)).toBeNull();
   });
 });
