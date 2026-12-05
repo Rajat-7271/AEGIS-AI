@@ -4,12 +4,12 @@ previews:
 services:
   - type: web
     name: aegis-windows-receipt-synthetic-staging
-    runtime: python
+    runtime: docker
     plan: free
     autoDeployTrigger: 'off'
     branch: feat/windows-receipt-detection
-    buildCommand: pip install -r tools/windows/staging-requirements.txt
-    startCommand: gunicorn --chdir tools/windows staging_epoch_wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 30
+    dockerfilePath: ./tools/windows/Dockerfile.staging
+    dockerContext: ./tools/windows
     envVars:
       - key: AEGIS_WINDOWS_RECEIPT_ORIGIN
         value: synthetic

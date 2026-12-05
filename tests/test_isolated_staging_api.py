@@ -107,6 +107,23 @@ def test_unsafe_configuration_rejected(key, value):
         staging.validate_environment(env)
 
 
+def test_staging_accepts_only_the_pinned_supabase_session_login():
+    env = environment()
+    project = "abcdefghijklmnopqrst"
+    host = "aws-0-eu-central-1.pooler.supabase.com"
+    dsn = f"postgresql+asyncpg://aisoc_app.{project}:synthetic@{host}:5432/postgres?sslmode=verify-full"
+    env.update(AISOC_STAGING_SUPABASE_PROJECT_REF=project, AISOC_STAGING_DB_HOST=host, DATABASE_URL=dsn)
+    staging.validate_environment(env)
+    for endpoint in (
+        dsn.replace(":5432", ":6543"),
+        dsn.replace(project, "zzzzzzzzzzzzzzzzzzzz"),
+        dsn.replace("aisoc_app.", "postgres."),
+        dsn.replace("verify-full", "require"),
+    ):
+        with pytest.raises(ValueError, match="database configuration"):
+            staging.validate_environment({**env, "DATABASE_URL": endpoint})
+
+
 def test_websocket_capability_denied():
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect

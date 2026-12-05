@@ -18,7 +18,7 @@ def configured_binding() -> tuple[UUID, UUID] | None:
     return UUID(os.environ.get("AEGIS_WINDOWS_STAGING_TENANT_ID", "")), UUID(connector)
 
 
-def deliver_one(connection, *, device, binding, endpoint, token):
+def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only: bool = False):
     target = urlsplit(endpoint)
     if (
         not (target.scheme == "https" or (target.scheme == "http" and target.hostname == "127.0.0.1"))
@@ -42,8 +42,9 @@ def deliver_one(connection, *, device, binding, endpoint, token):
             "FROM windows_pilot.security_events_v2 "
             "WHERE device_id=%s AND delivery_tenant=%s AND delivery_connector=%s "
             "AND delivery_id IS NOT NULL AND delivered_at IS NULL "
+            "AND (NOT %s OR synthetic IS TRUE) "
             "ORDER BY received_at, delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-            (device, tenant, connector),
+            (device, tenant, connector, synthetic_only),
         )
         row = cursor.fetchone()
         if row is None:
@@ -88,6 +89,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deliver-receipts", action="store_true", required=True)
     parser.add_argument("--limit", type=int, default=1)
+    parser.add_argument("--synthetic-only", action="store_true", help="Deliver only receipts explicitly marked synthetic")
     args = parser.parse_args()
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
@@ -107,7 +109,9 @@ def main() -> int:
             connect_timeout=5,
             prepare_threshold=None,
         ) as connection:
-            while delivered < args.limit and deliver_one(connection, device=device, binding=binding, endpoint=endpoint, token=token):
+            while delivered < args.limit and deliver_one(
+                connection, device=device, binding=binding, endpoint=endpoint, token=token, synthetic_only=args.synthetic_only
+            ):
                 delivered += 1
     except Exception:
         # A URL, HTTP response, or database error can contain deployment secrets.

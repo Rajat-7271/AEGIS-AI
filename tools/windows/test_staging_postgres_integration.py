@@ -500,9 +500,9 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         assert not delivered  # Receipt acknowledgement is independent of ingest.
         endpoint = f"http://127.0.0.1:{server.server_port}/v1/ingest/batch"
 
-        def drain(scope=binding, source=device):
+        def drain(scope=binding, source=device, *, synthetic_only=False):
             with psycopg.connect(restricted_dsn, autocommit=True) as conn:
-                return deliver_one(conn, device=source, binding=scope, endpoint=endpoint, token="ci-ingest")
+                return deliver_one(conn, device=source, binding=scope, endpoint=endpoint, token="ci-ingest", synthetic_only=synthetic_only)
 
         assert drain((uuid.uuid4(), connector)) is False
         assert drain((tenant, uuid.uuid4())) is False
@@ -556,6 +556,20 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
             assert row["raw_event"]["Level"] == 2 and row["raw_event"]["synthetic"] is True
             assert row["raw_event"]["provenance"] == "windows_operational_receipt"
             assert "ci-host" not in json.dumps(row) and device not in json.dumps(row)
+        # These are manufactured metadata with three different stored origin flags.
+        for record_id, origin in [(43, "genuine"), (44, ""), (45, "synthetic")]:
+            monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", origin)
+            assert request(ingest, {**fresh, "events": [event(record_id)]})[0] == 200
+        previous = len(delivered)
+        assert drain(synthetic_only=True)
+        assert not drain(synthetic_only=True)
+        assert len(delivered) == previous + 1
+        assert delivered[-1][2]["events"][0]["raw_event"]["synthetic"] is True
+        assert db.execute(
+            "SELECT synthetic FROM windows_pilot.security_events_v2 "
+            "WHERE device_id=%s AND record_id IN (43,44) AND delivered_at IS NULL ORDER BY record_id",
+            (device,),
+        ).fetchall() == [(False,), (None,)]
         monkeypatch.setenv("AEGIS_WINDOWS_STAGING_DATABASE_URL", "postgresql://127.0.0.1:1/unavailable")
         assert request(route)[0] == 503
         assert request(ingest, batch)[0] == 503

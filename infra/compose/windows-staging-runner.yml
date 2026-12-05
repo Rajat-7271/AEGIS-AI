@@ -1,0 +1,94 @@
+# Private synthetic acceptance runner. No host ports or scheduled processes.
+services:
+  kafka:
+    image: ${STAGING_KAFKA_IMAGE:?set the reviewed Kafka-compatible broker image}
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://kafka:9092
+    networks: [spine]
+    volumes:
+      - broker:/var/lib/redpanda/data
+    mem_limit: 900m
+    healthcheck:
+      test: [CMD, rpk, cluster, health, --exit-when-healthy]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  redis:
+    image: ${STAGING_REDIS_IMAGE:?set the reviewed Redis image}
+    networks: [spine]
+    mem_limit: 96m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+  ingest:
+    image: ${STAGING_INGEST_IMAGE:?set the reviewed ingest image}
+    networks: [spine, egress]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: ${STAGING_INGEST_ENV_FILE:?set the separate ingest env file}
+    environment:
+      ENV: production
+      HTTP_PORT: "8080"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      AISOC_ALLOW_CLEARTEXT_KAFKA: "1"
+      AISOC_ALLOW_CLEARTEXT_DB: "0"
+      REDIS_URL: redis://redis:6379/1
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/readyz]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  fusion:
+    image: ${STAGING_FUSION_IMAGE:?set the reviewed Fusion image}
+    networks: [spine, egress]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file: ${STAGING_FUSION_ENV_FILE:?set the separate Fusion env file}
+    environment:
+      ENVIRONMENT: production
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      AISOC_ALLOW_CLEARTEXT_KAFKA: "1"
+      KAFKA_CONSUMER_GROUP: windows-synthetic-staging
+      REDIS_URL: redis://redis:6379/3
+      AISOC_ALERT_SINK_ENABLED: "true"
+      AISOC_LAKE_WRITER_ENABLED: "false"
+      AISOC_DETECTION_ENGINE_ENABLED: "true"
+      AISOC_UEBA_FUSION_ENABLED: "false"
+      AISOC_FUSE_ENRICHMENT: "false"
+    mem_limit: 512m
+  drain:
+    profiles: [manual]
+    image: ${STAGING_RECEIVER_IMAGE:?set the reviewed receipt image}
+    network_mode: service:ingest
+    depends_on:
+      ingest:
+        condition: service_healthy
+    env_file: ${STAGING_DELIVERY_ENV_FILE:?set the separate delivery env file}
+    environment:
+      AEGIS_WINDOWS_RECEIPT_INGEST_URL: http://127.0.0.1:8080/v1/ingest/batch
+    command: [python, /app/tools/windows/receipt_detection_bridge.py, --deliver-receipts, --synthetic-only, --limit, "20"]
+    mem_limit: 128m
+networks:
+  spine:
+    internal: true
+  egress:
+volumes:
+  broker:

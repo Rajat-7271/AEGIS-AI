@@ -1,0 +1,10 @@
+*
+!Dockerfile.staging
+!staging-image-requirements.txt
+!staging_epoch_wsgi.py
+!staging_receiver.py
+!staging_postgres_epoch_receiver.py
+!source_epoch_contract.py
+!receipt_detection_bridge.py
+!windows_ingest_delivery.py
+!operational_events.json
