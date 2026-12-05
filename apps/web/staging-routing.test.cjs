@@ -41,6 +41,14 @@ test('real Next configuration uses staging rewrites and suppresses branch deploy
   `;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     ['PATH', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'TEMP', 'TMP'].includes(key.toUpperCase())));
-  const result = spawnSync(process.execPath, ['-e', code], { cwd: __dirname, env: { ...env, ...fresh() } });
+  const result = spawnSync(process.execPath, ['-e', code], {
+    cwd: __dirname,
+    env: {
+      ...env, ...fresh(), VERCEL_ENV: 'preview',
+      NEXT_PUBLIC_VERCEL_URL: 'console-staging-commit.vercel.app',
+      NEXT_PUBLIC_VERCEL_BRANCH_URL: 'console-staging-branch.vercel.app',
+      NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL: 'console-staging.vercel.app',
+    },
+  });
   assert.equal(result.status, 0, 'Next configuration must use only isolated routes');
 });
