@@ -19,6 +19,11 @@ overrides:
   ws@7: '>=7.5.14 <8'
   ws@8: '>=8.23.0 <9'
 
+patchedDependencies:
+  '@expo/cli@54.0.27':
+    hash: eijel2bjun4ufxzfhhqcopmuwq
+    path: patches/@expo__cli@54.0.27.patch
+
 dependencies:
   '@aisoc/sdk':
     specifier: file:../../packages/sdk-ts
@@ -1109,7 +1114,7 @@ packages:
       '@babel/helper-validator-identifier': 7.29.7
     dev: false
 
-  /@expo/cli@54.0.27(expo-router@6.0.24)(expo@54.0.37)(react-native@0.81.4)(typescript@6.0.3):
+  /@expo/cli@54.0.27(patch_hash=eijel2bjun4ufxzfhhqcopmuwq)(expo-router@6.0.24)(expo@54.0.37)(react-native@0.81.4)(typescript@6.0.3):
     resolution: {integrity: sha512-BxKOr6e8wmUwhGSyEVKY+CHWgS3Cre9ibgx1QWcdCenKTVKAz62qGmYL51q0lCcKg6vQY+4Usw9RK5Il4ZFaIA==}
     hasBin: true
     peerDependencies:
@@ -1196,6 +1201,7 @@ packages:
       - typescript
       - utf-8-validate
     dev: false
+    patched: true
 
   /@expo/code-signing-certificates@0.0.6:
     resolution: {integrity: sha512-iNe0puxwBNEcuua9gmTGzq+SuMDa0iATai1FlFTMHJ/vUmKvN/V//drXoLJkVb5i5H3iE/n/qIJxyoBnXouD0w==}
@@ -3883,7 +3889,7 @@ packages:
         optional: true
     dependencies:
       '@babel/runtime': 7.29.7
-      '@expo/cli': 54.0.27(expo-router@6.0.24)(expo@54.0.37)(react-native@0.81.4)(typescript@6.0.3)
+      '@expo/cli': 54.0.27(patch_hash=eijel2bjun4ufxzfhhqcopmuwq)(expo-router@6.0.24)(expo@54.0.37)(react-native@0.81.4)(typescript@6.0.3)
       '@expo/config': 12.0.14
       '@expo/config-plugins': 54.0.5
       '@expo/devtools': 0.1.8(react-native@0.81.4)(react@19.1.0)
