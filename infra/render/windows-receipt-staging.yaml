@@ -6,6 +6,7 @@ services:
     name: aegis-windows-receipt-synthetic-staging
     runtime: docker
     plan: free
+    region: frankfurt
     autoDeployTrigger: 'off'
     branch: feat/windows-receipt-detection
     dockerfilePath: ./tools/windows/Dockerfile.staging

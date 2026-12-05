@@ -38,6 +38,11 @@ export function WindowsSecurityStatus() {
   return (
     <section aria-label="Windows event receipts" className="rounded-lg border border-border p-4 space-y-2">
       <h2 className="font-semibold">Windows event receipts</h2>
+      {process.env.NEXT_PUBLIC_AISOC_STAGING_NO_LAKE === '1' && (
+        <p className="text-sm text-muted-foreground">
+          The event lake is disabled for this pilot. Counts show stored receipts. Search and the normalized event archive are unavailable.
+        </p>
+      )}
       {error ? <p role="status">Receipt status unavailable. Event volume is unknown.</p>
         : isLoading || !tenantId ? <p>Loading receipt status…</p>
         : !data?.configured ? <p>Staging collection is not configured for this tenant.</p>

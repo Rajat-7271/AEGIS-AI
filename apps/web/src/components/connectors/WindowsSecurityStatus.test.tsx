@@ -101,3 +101,15 @@ it('shows System and Application receipt counts with provider-specific descripti
   expect(await screen.findByRole('row', { name: /System 41 Restart after an unclean shutdown Microsoft-Windows-Kernel-Power 2/ })).toBeInTheDocument();
   expect(screen.getByRole('row', { name: /Application 1002 Application stopped responding Application Hang 5/ })).toBeInTheDocument();
 });
+
+it('distinguishes pilot receipt totals from the unavailable event lake', async () => {
+  vi.stubEnv('NEXT_PUBLIC_AISOC_STAGING_NO_LAKE', '1');
+  try {
+    vi.mocked(apiRequest).mockResolvedValue({ configured: true, events_received: 4, source_epochs: 1 });
+    mount();
+    expect(screen.getByText(/The event lake is disabled for this pilot/)).toBeInTheDocument();
+    expect(await screen.findByText(/4 metadata records durably received/)).toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

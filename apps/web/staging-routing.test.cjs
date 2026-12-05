@@ -27,6 +27,8 @@ test('real Next configuration uses staging rewrites and suppresses branch deploy
     const config = require('./next.config.js');
     const hosting = require('./vercel.json');
     assert.equal(hosting.git.deploymentEnabled['codex/isolated-staging-api'], false);
+    assert.equal(hosting.git.deploymentEnabled['feat/windows-receipt-detection'], false);
+    assert.equal(config.env.NEXT_PUBLIC_AISOC_STAGING_NO_LAKE, '1');
     config.rewrites().then(result => {
       const rules = Array.isArray(result) ? result : Object.values(result).flat();
       assert(rules.some(rule => rule.destination.startsWith('https://isolated-staging.invalid/')));

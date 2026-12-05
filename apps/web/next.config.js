@@ -90,6 +90,8 @@ const nextConfig = {
   // Override via build args / docker-compose if you ever want the bundle to
   // call a different origin directly (skipping the Next proxy).
   env: {
+    NEXT_PUBLIC_AISOC_STAGING_NO_LAKE:
+      process.env.AISOC_STAGING_ONLY === '1' && process.env.AISOC_STAGING_LAKE_READS !== '1' ? '1' : '0',
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || '',
     NEXT_PUBLIC_AGENTS_URL: process.env.NEXT_PUBLIC_AGENTS_URL || '',
     NEXT_PUBLIC_ACTIONS_URL: process.env.NEXT_PUBLIC_ACTIONS_URL || '',
