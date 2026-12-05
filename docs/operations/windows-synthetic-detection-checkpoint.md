@@ -23,3 +23,13 @@ python tools/windows/run_synthetic_detection.py --disposable-local-stack
 ```
 
 The runner uses literal loopback URLs and generates a fresh synthetic event. It checks ingest authorization, verifies the expected alert through the authenticated Alerts list and detail endpoints, and checks its synthetic receipt identity. Open the printed `/alerts/<id>` on the same local stack while signed in to verify browser rendering.
+
+## Docker follow-up — 5 December 2026
+
+Docker Desktop's host log, `%LOCALAPPDATA%\Docker\log\host\com.docker.backend.exe.log`, records the Linux engine pipe being created and dockerd's `HEAD /_ping` returning OK. At 10:27:12 IST it recorded `engine linux/wsl is running after 9.718s`. VM logs subsequently recorded Docker CLI requests. The earlier launcher error happened before this successful start.
+
+The Work session could read those logs and run the Docker 29.9.2 and Compose v5.6.1 clients. Both the Desktop Linux pipe and the default Docker pipe rejected API access. `docker compose ls` returned the same access error, and WSL commands returned `Wsl/E_ACCESSDENIED`. Windows denied the WSL service query and reported no registered `com.docker.service` under that name. These results establish a session access blocker. The sampled machine had 0.79 GiB available RAM out of 13.86 GiB and 32.45 GiB free on C:. Docker's startup log did not attribute the access failure to resource exhaustion.
+
+Compose parsed the base model with local placeholder inputs without contacting the engine. The service dependency set for the browser and alert pipeline is `web`, `api`, `realtime`, `ingest-worker`, `fusion`, `postgres`, `redis`, `kafka`, and `zookeeper`. Before starting these services, check existing container names and loopback ports from a Docker-enabled session. The base model declares fixed container names, and the available staging overlays alone do not form a runnable project because their preflight service definition is incomplete.
+
+From regular Windows PowerShell, check server access with `docker version` and `docker compose ls`. Complete the acceptance from an execution session with access to that local engine. Live Kafka delivery, PostgreSQL persistence, authenticated list and detail responses, browser rendering, cross-tenant isolation, and a live `4624` negative control remain pending. The earlier compiled-rule `4624` regression is recorded above. No services were started for acceptance and the six pending receipt-dashboard edits were observed in their original worktree.
