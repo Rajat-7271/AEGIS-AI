@@ -158,3 +158,14 @@ The Connectors view now explicitly describes receipt counts with the lake disabl
 The case Investigation proxy had passed a rejected Agents service credential back to the browser as HTTP 401. A real loopback HTTP regression reproduced the failure, and the candidate now returns HTTP 502 for that dependency failure while preserving the anonymous bearer challenge. The focused API suite passed 4 tests and skipped 7 configured-database tests. The offline Copilot fallback suite passed 23 tests. These checks establish transport and fallback behavior. Successful provider-backed Investigation and Copilot calls were outside the pilot authorization and remain unverified.
 
 Hosted provisioning is paused at the approved zero-cost gate. The linked Render tools do not establish whether a card or hard spending stop is present, and the browser could not open the billing screen. Vercel returned read-only project inventory, while the CLI could not verify team status. No hosted changes or telemetry transmissions were made during the verification.
+
+### Authorized setup status
+
+The owner confirmed Render has no card and sufficient quota, and confirmed Vercel Hobby with Preview quota. The approved GitHub branch now points to `31625f3da365390b5da5abae28908641c9b30461`. GitHub’s tree hash exactly matches the local candidate at `67bd6db`. The connector-created commit has a different commit ID from the local revision. Production branches were outside this setup.
+
+- GitHub branch `feat/windows-receipt-detection` contains the reviewed candidate.
+- Vercel project `aegis-windows-synthetic-staging` was created with Standard Protection and no deployment.
+- Render accepted `aegis-windows-pilot-pg` on the Free plan in Frankfurt, PostgreSQL 16. The provider recorded expiry on 4 January 2027. The tool surfaced instance metadata but no administrator connection URL. The instance initially had an empty external IP allowlist.
+- The remaining two pilot databases, role provisioning, migrations, Render web services, Vercel Preview and hosted fixtures are gated on a verified-TLS administrator connection and a narrow allowlist. No telemetry was sent.
+
+Ten receipt UI tests, four staging routing tests and 46 staging boundary checks passed. The updated API image built successfully. The updated web source compiled and prerendered, but Docker Desktop’s connection closed during image export. Its engine and the laptop console port were unavailable afterward. The existing stack was never stopped or restarted by this work. The ACL test container was stopped after its checks and no volume was deleted.
