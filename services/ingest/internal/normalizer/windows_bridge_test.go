@@ -76,11 +76,11 @@ func TestWindowsReceiptProvenanceSurvivesNormalization(t *testing.T) {
 		ReceivedAt:    "2026-11-13T00:00:00Z",
 		Payload: map[string]interface{}{
 			"source": "windows_event", "external_id": external,
-			"title": "Windows Security EventID 1102", "severity": "info", "event_id": 1102,
+			"title": "Windows Security EventID 4624", "severity": "info", "event_id": 4624,
 			"hostname":   "windows-receipt-11111111-1111-4111-8111-111111111111",
 			"created_at": "2026-11-13T00:00:00+00:00",
 			"raw_event": map[string]interface{}{
-				"EventID": 1102, "synthetic": false, "provenance": "windows_security_receipt",
+				"EventID": 4624, "synthetic": false, "provenance": "windows_security_receipt",
 			},
 		},
 	})
@@ -91,6 +91,9 @@ func TestWindowsReceiptProvenanceSurvivesNormalization(t *testing.T) {
 		t.Fatalf("finding.uid = %v, want %s", got, external)
 	}
 	raw, ok := event.OcsfEvent["raw_data"].(string)
+	if got := event.OcsfEvent["class_uid"]; got != classAuthentication {
+		t.Fatalf("successful Windows logon class_uid = %v, want Authentication (%d)", got, classAuthentication)
+	}
 	if !ok {
 		t.Fatal("missing normalized raw_data")
 	}
@@ -104,7 +107,7 @@ func TestWindowsReceiptProvenanceSurvivesNormalization(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 		t.Fatal(err)
 	}
-	if fields.EventID != 1102 || fields.Receipt.Synthetic == nil || *fields.Receipt.Synthetic ||
+	if fields.EventID != 4624 || fields.Receipt.Synthetic == nil || *fields.Receipt.Synthetic ||
 		fields.Receipt.Provenance != "windows_security_receipt" {
 		t.Fatalf("missing receipt provenance or event code: %s", raw)
 	}

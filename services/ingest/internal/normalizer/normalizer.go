@@ -758,6 +758,13 @@ func (n *Normalizer) Normalize(raw *RawEvent) (*NormalizedEvent, error) {
 	if isCanonical {
 		// Connector-normalized envelope: map its canonical fields directly.
 		profile = canonicalProfile(connectorType)
+		if connectorType == "windows_event" {
+			switch fmt.Sprint(raw.Payload["event_id"]) {
+			case "4624", "4625":
+				class := ocsfClasses[classAuthentication]
+				profile.classUID, profile.className = class.uid, class.caption
+			}
+		}
 	} else {
 		var ok bool
 		profile, ok = connectorProfiles[connectorType]
