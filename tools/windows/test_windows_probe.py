@@ -14,16 +14,25 @@ import pytest
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Requires Windows PowerShell")
 
 
-def run_probe(tmp_path, mode, *, initialize=False):
+def run_probe(tmp_path, mode, *, initialize=False, channel="Security"):
     wrapper = tmp_path / "fixture-provider.ps1"
     wrapper.write_text(
         """
-param([string]$Target, [string]$Mode, [long]$AfterRecordId, [string]$AnchorHash)
+param([string]$Target, [string]$Mode, [long]$AfterRecordId, [string]$AnchorHash, [string]$FixtureChannel)
 $global:fixtureMode = $Mode
 $global:fixtureScanned = $false
 function New-Fixture([long]$Record, [int]$EventId = 4624) {
     $row = [pscustomobject]@{RecordId=$Record; Id=$EventId; MachineName='synthetic-fixture';
+        LogName=$FixtureChannel; Level=2;
         TimeCreated=[datetime]'2026-11-13T00:00:00Z'; ProviderName='synthetic-test-provider'; Generation='original'}
+    if ($Record -eq 11 -and $FixtureChannel -eq 'System') {
+        $row.Id = 41
+        if ($Mode -ne 'wrong-provider') { $row.ProviderName = 'Microsoft-Windows-Kernel-Power' }
+    }
+    if ($Record -eq 11 -and $FixtureChannel -eq 'Application') {
+        $row.Id = 1002
+        if ($Mode -ne 'wrong-provider') { $row.ProviderName = 'Application Hang' }
+    }
     if ($global:fixtureMode -eq 'changed' -or ($global:fixtureMode -eq 'racing-reset' -and $global:fixtureScanned)) {
         $row.Generation='replaced'
     }
@@ -34,6 +43,7 @@ function New-Fixture([long]$Record, [int]$EventId = 4624) {
 }
 function Get-WinEvent {
     [CmdletBinding()]param($LogName, $FilterXPath, $MaxEvents, [switch]$Oldest)
+    if ($LogName -cne $FixtureChannel) { throw 'Wrong fixture channel queried' }
     if (-not $FilterXPath) { return New-Fixture 10 }
     if ($FilterXPath -like '*EventRecordID=10*') {
         if ($global:fixtureMode -eq 'missing') { throw 'Synthetic missing anchor' }
@@ -52,7 +62,7 @@ function Get-WinEvent {
     if ($global:fixtureMode -eq 'unselected') { return New-Fixture 11 9999 }
     return New-Fixture 11
 }
-& $Target -AfterRecordId $AfterRecordId -AnchorHash $AnchorHash
+& $Target -AfterRecordId $AfterRecordId -AnchorHash $AnchorHash -Channel $FixtureChannel
 if (-not $?) { exit 1 }
 """,
         encoding="utf-8",
@@ -68,6 +78,8 @@ if (-not $?) { exit 1 }
         str(Path(__file__).with_name("read-security-batch.ps1")),
         "-Mode",
         mode,
+        "-FixtureChannel",
+        channel,
     ]
     if not initialize:
         command += ["-AfterRecordId", "10", "-AnchorHash", digest]
@@ -94,3 +106,16 @@ def test_probe_scan_and_metadata_allowlist(tmp_path, mode, count, last):
 @pytest.mark.parametrize("mode", ["changed", "missing", "racing-reset"])
 def test_probe_fails_closed_on_lost_witness(tmp_path, mode):
     assert run_probe(tmp_path, mode).returncode != 0
+
+
+@pytest.mark.parametrize(("channel", "event_id"), [("System", 41), ("Application", 1002)])
+def test_operational_probe_requires_channel_and_provider(tmp_path, channel, event_id):
+    selected = run_probe(tmp_path, "normal", channel=channel)
+    assert selected.returncode == 0, selected.stderr.decode(errors="replace")
+    system = json.loads(selected.stdout)["events"][0]["System"]
+    assert (system["Channel"], system["EventID"], system["Level"]) == (channel, event_id, 2)
+    rejected = run_probe(tmp_path, "wrong-provider", channel=channel)
+    assert rejected.returncode == 0, rejected.stderr.decode(errors="replace")
+    payload = json.loads(rejected.stdout)
+    assert payload["events"] == []
+    assert payload["record_id"] == 11

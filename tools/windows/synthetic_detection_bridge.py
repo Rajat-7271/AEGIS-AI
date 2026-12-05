@@ -47,6 +47,8 @@ class SyntheticBridge:
         if set(fixture) != {"synthetic", "batch"} or fixture["synthetic"] is not True:
             raise ValueError("Only explicitly labelled synthetic fixtures are eligible")
         (device, channel, epoch), events = validate_epoch_batch(fixture["batch"])
+        if channel != "Security":
+            raise ValueError("Use the v2 receipt receiver for operational fixtures")
         tenant = str(UUID(bindings[device]))
         connector = str(UUID(connector))
         inserted = 0

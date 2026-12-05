@@ -4,13 +4,14 @@ No event log access, checkpoint migration, or implicit epoch creation.
 The caller must provide a trusted stable log-instance identifier obtained
 independently of EventRecordID; this code cannot establish that trust.
 """
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from pathlib import Path
 
 from source_epoch_contract import validate_source_identity
 
@@ -29,15 +30,16 @@ def _check_marker(value):
 
 
 def validate_state(state):
-    if not isinstance(state, dict) or set(state) != {
-        "version", "device_id", "channel", "source_epoch",
-        "log_instance", "last_record_id"
-    } or type(state["version"]) is not int or state["version"] != 1:
+    if (
+        not isinstance(state, dict)
+        or set(state) != {"version", "device_id", "channel", "source_epoch", "log_instance", "last_record_id"}
+        or type(state["version"]) is not int
+        or state["version"] != 1
+    ):
         raise ContinuityError("Invalid continuity state")
-    validate_source_identity({
-        "device_id": state["device_id"], "channel": state["channel"],
-        "source_epoch": state["source_epoch"]
-    })
+    if state["channel"] != "Security":
+        raise ContinuityError("Legacy continuity state requires the Security channel")
+    validate_source_identity({"device_id": state["device_id"], "channel": state["channel"], "source_epoch": state["source_epoch"]})
     _check_marker(state["log_instance"])
     if type(state["last_record_id"]) is not int or state["last_record_id"] < 0:
         raise ContinuityError("Invalid last record ID")

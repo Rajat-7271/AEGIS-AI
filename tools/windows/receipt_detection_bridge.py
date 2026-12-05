@@ -1,4 +1,4 @@
-"""Opt-in, bounded delivery of committed Windows Security receipts to ingest."""
+"""Opt-in, bounded delivery of committed Windows receipts to ingest."""
 
 import argparse
 import os
@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from source_epoch_contract import validate_source_identity
+from staging_receiver import OPERATIONAL_EVENTS
 from windows_ingest_delivery import send_event
 
 
@@ -37,7 +38,7 @@ def deliver_one(connection, *, device, binding, endpoint, token):
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
         cursor.execute(
-            "SELECT delivery_id, event_id, event_json #>> '{System,TimeCreated}', received_at, synthetic "
+            "SELECT delivery_id, channel, event_id, event_json->'System', received_at, synthetic "
             "FROM windows_pilot.security_events_v2 "
             "WHERE device_id=%s AND delivery_tenant=%s AND delivery_connector=%s "
             "AND delivery_id IS NOT NULL AND delivered_at IS NULL "
@@ -47,8 +48,9 @@ def deliver_one(connection, *, device, binding, endpoint, token):
         row = cursor.fetchone()
         if row is None:
             return False
-        delivery_id, event_id, timestamp, received_at, synthetic = row
-        receipt_metadata = {"EventID": event_id, "provenance": "windows_security_receipt"}
+        delivery_id, channel, event_id, system, received_at, synthetic = row
+        provider = system["Provider"]
+        receipt_metadata = {"EventID": event_id, "Channel": channel, "Provider": provider, "provenance": "windows_security_receipt"}
         if synthetic is not None:
             receipt_metadata["synthetic"] = synthetic
         event = {
@@ -61,8 +63,13 @@ def deliver_one(connection, *, device, binding, endpoint, token):
             "created_at": received_at.astimezone(UTC).isoformat(),
             "raw_event": receipt_metadata,
         }
+        if channel != "Security":
+            level = system["Level"]
+            receipt_metadata.update(Level=level, provenance="windows_operational_receipt")
+            event["title"] = OPERATIONAL_EVENTS[channel, provider, event_id]
+            event["severity"] = {1: "medium", 2: "medium", 3: "low", 4: "info", 5: "info"}[level]
         try:
-            created = datetime.fromisoformat(timestamp)
+            created = datetime.fromisoformat(system["TimeCreated"])
             if created.tzinfo is not None:
                 event["created_at"] = created.astimezone(UTC).isoformat()
         except (TypeError, ValueError, OverflowError):

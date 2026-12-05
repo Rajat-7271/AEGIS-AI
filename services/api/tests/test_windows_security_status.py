@@ -184,6 +184,27 @@ def test_invalid_configured_token_is_safe_service_error(client, monkeypatch, tok
                 "events_received": 2,
                 "last_received_at": None,
                 "highest_record_id": 9,
+                "source_epochs": 2,
+                "scope": "staging_metadata",
+                "detection_pipeline": "queue_enabled",
+                "event_types": [
+                    {"channel": "Security", "event_id": 4624, "count": 1},
+                    {
+                        "channel": "Application",
+                        "event_id": 1002,
+                        "count": 1,
+                        "provider": "Application Hang",
+                        "description": "Application stopped responding",
+                    },
+                ],
+            },
+            200,
+        ),
+        (
+            {
+                "events_received": 2,
+                "last_received_at": None,
+                "highest_record_id": 9,
                 "source_epochs": 1,
                 "scope": "staging_metadata",
                 "detection_pipeline": "queue_enabled",
@@ -213,6 +234,7 @@ def test_authorized_status_validates_upstream_contract(client, monkeypatch, body
 
     def transport(request):
         assert request.headers["X-AEGIS-Receipt-Breakdown"] == "1"
+        assert request.headers["X-AEGIS-Receipt-Channels"] == "1"
         assert request.headers["Authorization"].startswith("Bearer synthetic-upstream-token-")
         return httpx.Response(200, json=body)
 

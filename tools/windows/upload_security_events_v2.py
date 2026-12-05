@@ -17,11 +17,11 @@ from source_epoch_contract import validate_epoch_batch
 from upload_security_events import MAX_BYTES
 
 
-def build_envelope(device_id: str, source_epoch: str, events: list[dict]) -> dict:
+def build_envelope(device_id: str, source_epoch: str, events: list[dict], *, channel: str = "Security") -> dict:
     envelope = {
         "protocol_version": 2,
         "device_id": device_id,
-        "channel": "Security",
+        "channel": channel,
         "source_epoch": source_epoch,
         "events": events,
     }

@@ -86,5 +86,18 @@ it('labels a successful logon from the receipt breakdown', async () => {
   });
   mount();
   expect(await screen.findByRole('row', { name: /4624 Successful logon 3/ })).toBeInTheDocument();
-  expect(screen.getByText(/New receipts are queued for detection/)).toBeInTheDocument();
+  expect(screen.getByText(/New receipts are queued for ingest/)).toBeInTheDocument();
+});
+
+it('shows System and Application receipt counts with provider-specific descriptions', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({
+    configured: true, events_received: 7, source_epochs: 2, detection_pipeline: 'queue_enabled',
+    event_types: [
+      { channel: 'System', event_id: 41, count: 2, provider: 'Microsoft-Windows-Kernel-Power', description: 'Restart after an unclean shutdown' },
+      { channel: 'Application', event_id: 1002, count: 5, provider: 'Application Hang', description: 'Application stopped responding' },
+    ],
+  });
+  mount();
+  expect(await screen.findByRole('row', { name: /System 41 Restart after an unclean shutdown Microsoft-Windows-Kernel-Power 2/ })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /Application 1002 Application stopped responding Application Hang 5/ })).toBeInTheDocument();
 });

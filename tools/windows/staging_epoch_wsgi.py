@@ -75,19 +75,36 @@ def application(environ, start_response):
                 with conn.transaction(), conn.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
+                    breakdown = environ.get("HTTP_X_AEGIS_RECEIPT_BREAKDOWN")
+                    all_channels = breakdown == "1" and environ.get("HTTP_X_AEGIS_RECEIPT_CHANNELS") == "1"
+                    scope = "device_id=%s" if all_channels else "device_id=%s AND channel='Security'"
                     cursor.execute(
-                        "SELECT count(*),max(received_at),max(record_id),count(DISTINCT source_epoch) "
-                        "FROM windows_pilot.security_events_v2 WHERE device_id=%s",
+                        "SELECT count(*),max(received_at),max(record_id),count(DISTINCT (channel, source_epoch)) "
+                        f"FROM windows_pilot.security_events_v2 WHERE {scope}",
                         (device,),
                     )
                     count, received, record, epochs = cursor.fetchone()
                     extra = {}
                     # Older status clients require the original exact response schema.
-                    wants_breakdown = environ.get("HTTP_X_AEGIS_RECEIPT_BREAKDOWN") == "1"
-                    if wants_breakdown:
+                    wants_breakdown = breakdown == "1"
+                    if all_channels:
+                        from staging_receiver import OPERATIONAL_EVENTS
+
+                        cursor.execute(
+                            "SELECT channel, event_id, CASE WHEN channel <> 'Security' THEN event_json #>> '{System,Provider}' END "
+                            f"AS provider, count(*) FROM windows_pilot.security_events_v2 WHERE {scope} "
+                            "GROUP BY 1,2,3 ORDER BY 1,2,3",
+                            (device,),
+                        )
+                        extra["event_types"] = [
+                            {"channel": channel, "event_id": event_id, "count": total}
+                            | ({"provider": provider, "description": OPERATIONAL_EVENTS[channel, provider, event_id]} if provider else {})
+                            for channel, event_id, provider, total in cursor.fetchall()
+                        ]
+                    elif wants_breakdown:
                         cursor.execute(
                             "SELECT event_id, count(*) FROM windows_pilot.security_events_v2 "
-                            "WHERE device_id=%s GROUP BY event_id ORDER BY event_id",
+                            f"WHERE {scope} GROUP BY event_id ORDER BY event_id",
                             (device,),
                         )
                         extra["event_types"] = [{"event_id": event_id, "count": total} for event_id, total in cursor.fetchall()]

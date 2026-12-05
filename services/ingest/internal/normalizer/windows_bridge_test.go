@@ -112,3 +112,49 @@ func TestWindowsReceiptProvenanceSurvivesNormalization(t *testing.T) {
 		t.Fatalf("missing receipt provenance or event code: %s", raw)
 	}
 }
+
+func TestWindowsOperationalReceiptSurvivesNormalization(t *testing.T) {
+	n := newLenientNormalizer()
+	for _, tc := range []struct {
+		channel, provider, title string
+		code                     int
+	}{
+		{"System", "Microsoft-Windows-Kernel-Power", "Restart after an unclean shutdown", 41},
+		{"Application", "Application Hang", "Application stopped responding", 1002},
+	} {
+		t.Run(tc.channel, func(t *testing.T) {
+			const host = "windows-receipt-11111111-1111-4111-8111-111111111111"
+			receipt := map[string]interface{}{
+				"Channel": tc.channel, "Provider": tc.provider, "EventID": tc.code,
+				"Level": 2, "synthetic": true, "provenance": "windows_operational_receipt",
+			}
+			event, err := n.Normalize(&RawEvent{
+				ConnectorID: "11111111-1111-4111-8111-111111111111", ConnectorType: "windows_event",
+				SourceFormat: "raw_json", TenantID: "22222222-2222-4222-8222-222222222222",
+				Payload: map[string]interface{}{
+					"source": "windows_event", "external_id": "windows-receipt-v2:" + tc.channel,
+					"title": tc.title, "event_id": tc.code, "hostname": host, "severity": "medium",
+					"created_at": "2026-11-13T00:00:00Z", "raw_event": receipt,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if event.OcsfEvent["windows_operational"] != true || event.OcsfEvent["class_uid"] != 0 ||
+				event.OcsfEvent["severity_id"] != 3 ||
+				nested(t, event.OcsfEvent, "device.name") != host {
+				t.Fatalf("unexpected operational projection: %v", event.OcsfEvent)
+			}
+			var envelope struct {
+				Receipt json.RawMessage `json:"raw_event"`
+			}
+			if err := json.Unmarshal([]byte(event.OcsfEvent["raw_data"].(string)), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			want, err := json.Marshal(receipt)
+			if err != nil || string(envelope.Receipt) != string(want) {
+				t.Fatalf("normalized receipt = %s, want %s", envelope.Receipt, want)
+			}
+		})
+	}
+}

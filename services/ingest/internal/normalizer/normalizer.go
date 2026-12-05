@@ -754,15 +754,24 @@ func (n *Normalizer) Normalize(raw *RawEvent) (*NormalizedEvent, error) {
 	connectorType := canonicalConnectorType(raw.ConnectorType)
 
 	var profile connectorProfile
+	var windowsOperational bool
 	isCanonical := isCanonicalEnvelope(raw.Payload)
 	if isCanonical {
 		// Connector-normalized envelope: map its canonical fields directly.
 		profile = canonicalProfile(connectorType)
 		if connectorType == "windows_event" {
-			switch fmt.Sprint(raw.Payload["event_id"]) {
-			case "4624", "4625":
+			receipt, _ := raw.Payload["raw_event"].(map[string]interface{})
+			channel := receipt["Channel"]
+			windowsOperational = receipt["provenance"] == "windows_operational_receipt" &&
+				(channel == "System" || channel == "Application")
+			eventCode := fmt.Sprint(raw.Payload["event_id"])
+			switch {
+			case (channel == nil || channel == "Security") && (eventCode == "4624" || eventCode == "4625"):
 				class := ocsfClasses[classAuthentication]
 				profile.classUID, profile.className = class.uid, class.caption
+			case windowsOperational:
+				// These receipts describe failures without a specific OCSF activity.
+				profile.classUID, profile.className = 0, "Base Event"
 			}
 		}
 	} else {
@@ -788,12 +797,18 @@ func (n *Normalizer) Normalize(raw *RawEvent) (*NormalizedEvent, error) {
 
 	warnings := []string{}
 	ocsf := make(map[string]interface{})
+	if windowsOperational {
+		ocsf["windows_operational"] = true
+	}
 
 	// Set base OCSF fields
 	ocsf["class_uid"] = profile.classUID
 	ocsf["class_name"] = profile.className
 	ocsf["category_uid"] = profile.classUID / 1000
 	ocsf["activity_id"] = 1
+	if windowsOperational {
+		ocsf["activity_id"] = 0
+	}
 
 	eventTime := raw.ReceivedAt
 	if t, ok := raw.Payload["time"].(string); ok && t != "" {
