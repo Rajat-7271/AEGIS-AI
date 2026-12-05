@@ -37,6 +37,14 @@ def fixture():
     }
 
 
+def test_ledger_connection_closes_after_transaction(tmp_path):
+    bridge = SyntheticBridge(tmp_path / "ledger", enabled=True)
+    with bridge.connect() as db:
+        db.execute("SELECT 1")
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        db.execute("SELECT 1")
+
+
 def test_opt_in_and_fixture_boundary(tmp_path):
     with pytest.raises(ValueError, match="opt-in"):
         SyntheticBridge(tmp_path / "disabled")

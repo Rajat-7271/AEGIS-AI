@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -41,8 +43,10 @@ class SyntheticBridge:
                 "PRIMARY KEY(tenant, connector, external_id))"
             )
 
-    def connect(self):
-        return sqlite3.connect(self.database, timeout=10)
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.database, timeout=10)) as db, db:
+            yield db
 
     def enqueue(self, fixture: dict, *, bindings: dict[str, str], connector: str) -> int:
         if set(fixture) != {"synthetic", "batch"} or fixture["synthetic"] is not True:
