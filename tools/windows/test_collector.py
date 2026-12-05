@@ -34,6 +34,32 @@ def test_restart_and_lost_ack_replays_identical_batch(tmp_path):
         assert spool.status()["acknowledged"] == 1
 
 
+def test_channel_spools_keep_independent_checkpoints_and_retries(tmp_path):
+    system_path = tmp_path / "system.sqlite"
+    application_path = tmp_path / "application.sqlite"
+    system = event(11)
+    system["System"].update(Channel="System", Provider="EventLog", EventID=6008, Level=2)
+    application = event(11)
+    application["System"].update(Channel="Application", Provider="Application Error", EventID=1000, Level=2)
+    with Spool(system_path, channel="System") as spool:
+        spool.initialize("ci-device", 10, "a" * 64)
+        with pytest.raises(ValueError):
+            spool.collect(observation() | {"events": [application]})
+        assert spool.state()["record_id"] == 10
+        spool.collect(observation() | {"events": [system]})
+        pending = spool.pending()
+    with Spool(system_path, channel="Application") as spool, pytest.raises(ContinuityLost, match="different"):
+        spool.pending()
+    with Spool(system_path, channel="System") as spool, Spool(application_path, channel="Application") as other:
+        other.initialize("ci-device", 10, "a" * 64)
+        other.collect(observation() | {"events": [application]})
+        assert other.pending()["channel"] == "Application"
+        assert other.pending()["source_epoch"] != pending["source_epoch"]
+        assert spool.pending() == pending and pending["channel"] == "System"
+        spool.acknowledge(pending, 11)
+        assert other.status()["pending"] == 1
+
+
 @pytest.mark.parametrize("field,value", [("previous_hash", "c" * 64), ("previous_record_id", 9), ("record_id", 9)])
 def test_continuity_failure_never_advances(tmp_path, field, value):
     with Spool(tmp_path / "spool.sqlite") as spool:

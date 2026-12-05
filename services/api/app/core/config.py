@@ -586,6 +586,8 @@ class Settings(BaseSettings):
     CLICKHOUSE_DATABASE: str = "aisoc"
     CLICKHOUSE_USER: str = "default"
     CLICKHOUSE_PASSWORD: str = ""
+    CLICKHOUSE_SECURE: bool = False
+    CLICKHOUSE_CA_CERTS: str = ""
 
     # Kafka
     # Canonical name across the stack is ``KAFKA_BOOTSTRAP_SERVERS`` (see

@@ -13,6 +13,7 @@ import threading
 import time
 from collections import deque
 
+from receipt_detection_bridge import configured_binding
 from source_epoch_contract import SourceIdentityError
 from staging_postgres_epoch_receiver import accept_epoch_batch_postgres
 from staging_receiver import MAX_REQUEST_BYTES, InvalidBatch, authorize
@@ -37,6 +38,10 @@ def _reply(start_response, status, payload):
     return [body]
 
 
+def valid_token(token: str) -> bool:
+    return len(token) >= 32 and token.isascii() and not any(c in token for c in "\r\n")
+
+
 def application(environ, start_response):
     """Fail closed: authentication precedes any database access."""
     method = environ.get("REQUEST_METHOD")
@@ -46,9 +51,17 @@ def application(environ, start_response):
     if not is_readiness and not is_status and (method != "POST" or route != "/v2/windows-security/events"):
         return _reply(start_response, "404 Not Found", {"error": "not_found"})
     token = os.environ.get("AEGIS_WINDOWS_STAGING_TOKEN", "")
+    # When configured, the API only receives the read credential. Existing
+    # receivers retain the shared-token contract until explicitly split.
+    read_token = os.environ.get("AEGIS_WINDOWS_STAGING_READ_TOKEN")
+    if read_token is not None:
+        if read_token == token or not valid_token(read_token):
+            return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+        if is_readiness or is_status:
+            token = read_token
     device = os.environ.get("AEGIS_WINDOWS_DEVICE_ID", "")
     dsn = os.environ.get("AEGIS_WINDOWS_STAGING_DATABASE_URL", "")
-    if len(token) < 32 or not token.isascii() or any(c in token for c in "\r\n") or not device or not dsn:
+    if not valid_token(token) or not device or not dsn:
         return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
     auth = environ.get("HTTP_AUTHORIZATION", "")
     try:
@@ -72,23 +85,52 @@ def application(environ, start_response):
 
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
                 with conn.transaction(), conn.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
+                    breakdown = environ.get("HTTP_X_AEGIS_RECEIPT_BREAKDOWN")
+                    all_channels = breakdown == "1" and environ.get("HTTP_X_AEGIS_RECEIPT_CHANNELS") == "1"
+                    scope = "device_id=%s" if all_channels else "device_id=%s AND channel='Security'"
                     cursor.execute(
-                        "SELECT count(*),max(received_at),max(record_id),count(DISTINCT source_epoch) "
-                        "FROM windows_pilot.security_events_v2 WHERE device_id=%s",
+                        "SELECT count(*),max(received_at),max(record_id),count(DISTINCT (channel, source_epoch)) "
+                        f"FROM windows_pilot.security_events_v2 WHERE {scope}",
                         (device,),
                     )
                     count, received, record, epochs = cursor.fetchone()
+                    extra = {}
+                    # Older status clients require the original exact response schema.
+                    wants_breakdown = breakdown == "1"
+                    if all_channels:
+                        from staging_receiver import OPERATIONAL_EVENTS
+
+                        cursor.execute(
+                            "SELECT channel, event_id, CASE WHEN channel <> 'Security' THEN event_json #>> '{System,Provider}' END "
+                            f"AS provider, count(*) FROM windows_pilot.security_events_v2 WHERE {scope} "
+                            "GROUP BY 1,2,3 ORDER BY 1,2,3",
+                            (device,),
+                        )
+                        extra["event_types"] = [
+                            {"channel": channel, "event_id": event_id, "count": total}
+                            | ({"provider": provider, "description": OPERATIONAL_EVENTS[channel, provider, event_id]} if provider else {})
+                            for channel, event_id, provider, total in cursor.fetchall()
+                        ]
+                    elif wants_breakdown:
+                        cursor.execute(
+                            "SELECT event_id, count(*) FROM windows_pilot.security_events_v2 "
+                            f"WHERE {scope} GROUP BY event_id ORDER BY event_id",
+                            (device,),
+                        )
+                        extra["event_types"] = [{"event_id": event_id, "count": total} for event_id, total in cursor.fetchall()]
             return _reply(
                 start_response,
                 "200 OK",
                 {
+                    **extra,
                     "events_received": count,
                     "last_received_at": received.isoformat() if received else None,
                     "highest_record_id": record,
                     "source_epochs": epochs,
                     "scope": "staging_metadata",
-                    "detection_pipeline": "not_connected",
+                    "detection_pipeline": "queue_enabled" if wants_breakdown and configured_binding() else "not_connected",
                 },
             )
         except Exception:
@@ -102,6 +144,7 @@ def application(environ, start_response):
                     cursor.execute(
                         "SELECT has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'SELECT') "
                         "AND has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'INSERT') "
+                        "AND has_column_privilege(current_user, 'windows_pilot.security_events_v2', 'delivered_at', 'UPDATE') "
                         "AND pg_has_role(current_user, 'windows_security_receiver', 'USAGE') "
                         "AND NOT r.rolsuper AND NOT r.rolbypassrls "
                         "AND c.relrowsecurity AND c.relowner <> r.oid "
@@ -185,8 +228,14 @@ def application(environ, start_response):
         validate_epoch_batch(payload)
         import psycopg
 
+        try:
+            binding = configured_binding()
+            origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
+            synthetic = {"": None, "genuine": False, "synthetic": True}[origin]
+        except (KeyError, ValueError):
+            return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
-            result = accept_epoch_batch_postgres(conn, payload)
+            result = accept_epoch_batch_postgres(conn, payload, delivery_binding=binding, synthetic=synthetic)
     except (InvalidBatch, SourceIdentityError, ValueError, UnicodeError):
         return _reply(start_response, "400 Bad Request", {"error": "invalid_batch"})
     except Exception:

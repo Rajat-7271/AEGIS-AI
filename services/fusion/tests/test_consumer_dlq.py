@@ -62,6 +62,21 @@ async def test_valid_event_is_processed_and_not_dead_lettered():
     worker._producer.send.assert_awaited_once()  # noqa: SLF001
 
 
+async def test_windows_operational_receipt_is_archived_without_security_evaluation():
+    worker, dlq = _worker_with_dlq()
+    worker._lake = SimpleNamespace(write_event=AsyncMock(return_value=True))
+    worker._detector = SimpleNamespace(evaluate_async=AsyncMock(return_value=[]))
+    worker._windowed = SimpleNamespace(evaluate=AsyncMock(return_value=[]))
+    event = _valid_raw_event()
+    event["ocsf_event"].update(class_uid=0, category_uid=0, message="Service failed to start", windows_operational=True)
+    await worker._process_message(event, topic=RAW_EVENTS)
+    worker._lake.write_event.assert_awaited_once_with(event)
+    worker._detector.evaluate_async.assert_not_awaited()
+    worker._windowed.evaluate.assert_not_awaited()
+    worker._engine.process.assert_not_awaited()
+    assert dlq.records == []
+
+
 async def test_missing_ocsf_event_is_dead_lettered_not_dropped():
     worker, dlq = _worker_with_dlq()
     await worker._process_message({"tenant_id": TENANT}, topic=RAW_EVENTS)  # noqa: SLF001

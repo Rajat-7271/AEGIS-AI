@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+﻿import { render, screen } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiRequest } from '@/lib/api';
@@ -39,7 +39,7 @@ it('shows tenant configuration absence', async () => {
   vi.mocked(apiRequest).mockResolvedValue({ configured: false });
   mount();
   expect(await screen.findByText(/not configured for this tenant/)).toBeInTheDocument();
-  expect(apiRequest).toHaveBeenCalledWith('/windows-security/status');
+  expect(apiRequest).toHaveBeenCalledWith('/api/v1/windows-security/status');
 });
 
 it('shows actual receipt counts and an explicit empty timestamp', async () => {
@@ -47,7 +47,7 @@ it('shows actual receipt counts and an explicit empty timestamp', async () => {
   mount();
   expect(await screen.findByText(/0 metadata records durably received/)).toBeInTheDocument();
   expect(screen.getByText(/No events received/)).toBeInTheDocument();
-  expect(screen.getByText(/Detection and triage are not connected/)).toBeInTheDocument();
+  expect(screen.getByText(/Detection delivery is disabled/)).toBeInTheDocument();
 });
 
 it('does not query until tenant identity is resolved', () => {
@@ -65,7 +65,7 @@ it('renders a synthetic twelve-receipt response without claiming detections', as
   mount();
   expect(await screen.findByText(/12 metadata records durably received; 1 source epochs/)).toBeInTheDocument();
   expect(screen.getByText(/Last receipt:/)).not.toHaveTextContent('No events received');
-  expect(screen.getByText(/Detection and triage are not connected/)).toBeInTheDocument();
+  expect(screen.getByText(/Detection delivery is disabled/)).toBeInTheDocument();
 });
 
 it('does not reuse receipt counts when the active tenant changes', async () => {
@@ -77,4 +77,39 @@ it('does not reuse receipt counts when the active tenant changes', async () => {
   // Keep the same SWR provider/cache while changing the tenant key.
   view.rerender(<WindowsSecurityStatus />);
   expect(screen.queryByText(/7 metadata records/)).not.toBeInTheDocument();
+});
+
+it('labels a successful logon from the receipt breakdown', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({
+    configured: true, events_received: 3, source_epochs: 1,
+    event_types: [{ event_id: 4624, count: 3 }], detection_pipeline: "queue_enabled",
+  });
+  mount();
+  expect(await screen.findByRole('row', { name: /4624 Successful logon 3/ })).toBeInTheDocument();
+  expect(screen.getByText(/New receipts are queued for ingest/)).toBeInTheDocument();
+});
+
+it('shows System and Application receipt counts with provider-specific descriptions', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({
+    configured: true, events_received: 7, source_epochs: 2, detection_pipeline: 'queue_enabled',
+    event_types: [
+      { channel: 'System', event_id: 41, count: 2, provider: 'Microsoft-Windows-Kernel-Power', description: 'Restart after an unclean shutdown' },
+      { channel: 'Application', event_id: 1002, count: 5, provider: 'Application Hang', description: 'Application stopped responding' },
+    ],
+  });
+  mount();
+  expect(await screen.findByRole('row', { name: /System 41 Restart after an unclean shutdown Microsoft-Windows-Kernel-Power 2/ })).toBeInTheDocument();
+  expect(screen.getByRole('row', { name: /Application 1002 Application stopped responding Application Hang 5/ })).toBeInTheDocument();
+});
+
+it('distinguishes pilot receipt totals from the unavailable event lake', async () => {
+  vi.stubEnv('NEXT_PUBLIC_AISOC_STAGING_NO_LAKE', '1');
+  try {
+    vi.mocked(apiRequest).mockResolvedValue({ configured: true, events_received: 4, source_epochs: 1 });
+    mount();
+    expect(screen.getByText(/The event lake is disabled for this pilot/)).toBeInTheDocument();
+    expect(await screen.findByText(/4 metadata records durably received/)).toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

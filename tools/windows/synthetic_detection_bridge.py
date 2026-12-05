@@ -8,17 +8,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID
 
 from source_epoch_contract import validate_epoch_batch
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("Redirects are forbidden")
+from windows_ingest_delivery import send_event
 
 
 class SyntheticBridge:
@@ -41,13 +38,17 @@ class SyntheticBridge:
                 "PRIMARY KEY(tenant, connector, external_id))"
             )
 
-    def connect(self):
-        return sqlite3.connect(self.database, timeout=10)
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.database, timeout=10)) as db, db:
+            yield db
 
     def enqueue(self, fixture: dict, *, bindings: dict[str, str], connector: str) -> int:
         if set(fixture) != {"synthetic", "batch"} or fixture["synthetic"] is not True:
             raise ValueError("Only explicitly labelled synthetic fixtures are eligible")
         (device, channel, epoch), events = validate_epoch_batch(fixture["batch"])
+        if channel != "Security":
+            raise ValueError("Use the v2 receipt receiver for operational fixtures")
         tenant = str(UUID(bindings[device]))
         connector = str(UUID(connector))
         inserted = 0
@@ -106,26 +107,11 @@ class SyntheticBridge:
             ).fetchone()
         if not row:
             return False
-        payload = {
-            "connector_id": connector,
-            "connector_type": "windows_event",
-            "source_format": "raw_json",
-            "events": [json.loads(row[1])],
-        }
-        request = Request(
-            endpoint,
-            data=json.dumps(payload).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {token}",
-                "X-Tenant-ID": tenant,
-            },
-            method="POST",
-        )
-        with build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=5) as response:
-            result = json.loads(response.read(65536))
-            if response.status != 200 or type(result.get("accepted")) is not int or result["accepted"] != 1 or result.get("rejected") != 0:
-                raise ValueError("Ingest did not accept the complete event")
+        event = json.loads(row[1])
+        # The compiled rules use the numeric event code, while Windows records
+        # use EventID. Project it at delivery so previously queued rows replay.
+        event["event_id"] = event["raw_event"]["EventID"]
+        send_event(endpoint=endpoint, token=token, tenant=tenant, connector=connector, event=event)
         with self.connect() as db:
             db.execute("UPDATE delivery SET delivered=1 WHERE tenant=? AND connector=? AND external_id=?", (tenant, connector, row[0]))
         return True

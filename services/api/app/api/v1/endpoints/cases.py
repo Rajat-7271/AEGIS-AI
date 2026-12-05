@@ -1509,7 +1509,14 @@ async def _agents_proxy(method: str, path: str, **kwargs: Any) -> httpx.Response
         headers.setdefault("Authorization", f"Bearer {_AGENTS_SERVICE_TOKEN}")
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            return await client.request(method, url, headers=headers, **kwargs)
+            response = await client.request(method, url, headers=headers, **kwargs)
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            logger.warning("agents_proxy.service_authentication_failed")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The investigation service rejected the API service credential.",
+            )
+        return response
     except httpx.HTTPError as exc:
         logger.exception(
             "agents_proxy.request_failed",

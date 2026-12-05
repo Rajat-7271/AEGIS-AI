@@ -369,12 +369,16 @@ class LakeWriter:
         password: str = "",
         batch_size: int = 100,
         batch_max_age_seconds: float = 2.0,
+        secure: bool = False,
+        ca_certs: str | None = None,
     ) -> None:
         self._host = host
         self._port = port
         self._database = database
         self._user = user
         self._password = password
+        self._secure = secure
+        self._ca_certs = ca_certs
         self._batch_size = max(1, batch_size)
         self._batch_max_age = batch_max_age_seconds
         self._client: Any | None = None
@@ -396,6 +400,9 @@ class LakeWriter:
                 database=self._database,
                 user=self._user,
                 password=self._password or "",
+                secure=self._secure,
+                verify=True,
+                ca_certs=self._ca_certs,
                 connect_timeout=10,
             )
             logger.info("lake_writer.started", host=self._host, database=self._database)

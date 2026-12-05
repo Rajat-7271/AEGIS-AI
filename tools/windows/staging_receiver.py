@@ -3,6 +3,7 @@
 This is deliberately NOT mounted in the production API. A future authenticated
 HTTPS route can call accept_batch after verifying the bearer credential.
 """
+
 from __future__ import annotations
 
 import hmac
@@ -12,6 +13,10 @@ from pathlib import Path
 
 ALLOWED_IDS = {4624, 4625, 4672, 4688, 4720, 1102}
 SYSTEM_FIELDS = {"EventID", "Channel", "Computer", "EventRecordID", "TimeCreated", "Provider"}
+OPERATIONAL_EVENTS = {
+    (row["channel"], row["provider"], row["event_id"]): row["description"]
+    for row in json.loads(Path(__file__).with_name("operational_events.json").read_text(encoding="utf-8"))
+}
 MAX_EVENTS = 100
 MAX_REQUEST_BYTES = 260_096
 
@@ -25,7 +30,7 @@ def authorize(provided: str, expected: str) -> None:
         raise PermissionError("Unauthorized device")
 
 
-def validate(payload: object) -> tuple[str, list[dict]]:
+def validate(payload: object, *, channel: str = "Security") -> tuple[str, list[dict]]:
     if not isinstance(payload, dict) or set(payload) != {"device_id", "events"}:
         raise InvalidBatch("Invalid request envelope")
     device = payload["device_id"]
@@ -39,15 +44,24 @@ def validate(payload: object) -> tuple[str, list[dict]]:
         if not isinstance(event, dict) or set(event) != {"System", "EventData"} or event["EventData"] != {}:
             raise InvalidBatch("Invalid event metadata")
         system = event["System"]
-        if not isinstance(system, dict) or set(system) != SYSTEM_FIELDS:
+        fields = SYSTEM_FIELDS if channel == "Security" else SYSTEM_FIELDS | {"Level"}
+        if not isinstance(system, dict) or set(system) != fields:
             raise InvalidBatch("Invalid system fields")
         record = system["EventRecordID"]
-        if type(record) is not int or record < 1 or record <= previous:
+        if type(record) is not int or not previous < record <= 2**63 - 1:
             raise InvalidBatch("Invalid event record ordering")
-        if type(system["EventID"]) is not int or system["EventID"] not in ALLOWED_IDS or system["Channel"] != "Security":
+        event_id = system["EventID"]
+        if type(event_id) is not int or system["Channel"] != channel:
             raise InvalidBatch("Unsupported Windows event")
         if any(not isinstance(system[k], str) or not system[k] or len(system[k]) > 512 for k in ("Computer", "TimeCreated", "Provider")):
             raise InvalidBatch("Invalid metadata value")
+        if channel == "Security":
+            if event_id not in ALLOWED_IDS:
+                raise InvalidBatch("Unsupported Windows event")
+        elif (channel, system["Provider"], event_id) not in OPERATIONAL_EVENTS or (
+            type(system["Level"]) is not int or not 1 <= system["Level"] <= 5
+        ):
+            raise InvalidBatch("Unsupported operational Windows event")
         previous = record
     return device, events
 

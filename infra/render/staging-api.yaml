@@ -6,7 +6,9 @@ services:
     name: aisoc-isolated-staging-api
     runtime: docker
     plan: free
+    region: frankfurt
     autoDeployTrigger: 'off'
+    branch: feat/windows-receipt-detection
     dockerfilePath: ./services/api/Dockerfile
     dockerContext: ./services/api
     dockerCommand: python -m app.scripts.staging_serve
@@ -68,6 +70,8 @@ services:
         value: "true"
       - key: AISOC_DISABLE_NEO4J
         value: "true"
+      - key: AISOC_STAGING_LAKE_READS
+        value: "0"
       - key: AISOC_DISABLE_CLICKHOUSE
         value: "true"
       - key: AISOC_DISABLE_QDRANT
@@ -107,4 +111,11 @@ services:
       - key: AISOC_CORS_ORIGINS
         sync: false
       - key: AISOC_CONSOLE_URL
+        sync: false
+      # Supply the receiver read credential to this service only.
+      - key: AEGIS_WINDOWS_STAGING_TENANT_ID
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_STATUS_URL
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_TOKEN
         sync: false

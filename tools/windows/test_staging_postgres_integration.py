@@ -377,6 +377,7 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
     import urllib.request
     from wsgiref.simple_server import WSGIRequestHandler, make_server
 
+    from receipt_detection_bridge import deliver_one
     from staging_epoch_wsgi import application
 
     class Quiet(WSGIRequestHandler):
@@ -394,15 +395,32 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         "AEGIS_WINDOWS_STAGING_DATABASE_URL",
         make_conninfo(os.environ["DATABASE_MIGRATION_URL"], options="-c role=windows_security_receiver"),
     )
-    server = make_server("127.0.0.1", 0, application, handler_class=Quiet)
+    delivered = []
+    binding = (uuid.uuid4(), uuid.uuid4())
+
+    def receiver_and_ingest(environ, start_response):
+        if environ["PATH_INFO"] != "/v1/ingest/batch":
+            return application(environ, start_response)
+        body = environ["wsgi.input"].read(int(environ["CONTENT_LENGTH"]))
+        delivered.append((environ["HTTP_X_TENANT_ID"], environ["HTTP_AUTHORIZATION"], json.loads(body)))
+        start_response("200 OK", [("Content-Type", "application/json")])
+        return [b'{"accepted":0,"rejected":1}' if len(delivered) == 1 else b'{"accepted":1,"rejected":0}']
+
+    monkeypatch.delenv("AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID", raising=False)
+    server = make_server("127.0.0.1", 0, receiver_and_ingest, handler_class=Quiet)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    def request(route, payload=None, credential=token):
+    def request(route, payload=None, credential=token, *, breakdown=False, channels=False):
         req = urllib.request.Request(
             f"http://127.0.0.1:{server.server_port}{route}",
             data=json.dumps(payload).encode() if payload else None,
-            headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {credential}",
+                "Content-Type": "application/json",
+                "X-AEGIS-Receipt-Breakdown": "1" if breakdown else "0",
+                "X-AEGIS-Receipt-Channels": "1" if channels else "0",
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=15) as response:
@@ -430,6 +448,9 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         assert status["last_received_at"] is not None
         assert status["scope"] == "staging_metadata"
         assert status["detection_pipeline"] == "not_connected"
+        assert "event_types" not in status
+        assert request(route, breakdown=True)[1]["event_types"] == [{"event_id": 4624, "count": 1}]
+        assert request(route, credential="wrong", breakdown=True)[0] == 401
         # A committed HTTP receipt followed by a local acknowledgement failure
         # must replay the exact batch after restart without multiplying rows.
         from collector import Spool
@@ -462,6 +483,93 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         assert request(route)[1]["events_received"] == 2
         assert request(route)[1]["source_epochs"] == 2
         assert request(ingest, {**batch, "events": [event(41, "conflict")]})[0] == 400
+        tenant, connector = binding
+        monkeypatch.setenv("AEGIS_WINDOWS_STAGING_TENANT_ID", str(tenant))
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID", str(connector))
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "synthetic")
+        assert request(route, breakdown=True)[1]["detection_pipeline"] == "queue_enabled"
+        assert request(route)[1]["detection_pipeline"] == "not_connected"
+        assert request(ingest, batch)[0] == 200  # Historical replay does not enroll.
+        cleared = event(42)
+        cleared["System"]["EventID"] = 1102
+        fresh = {**batch, "events": [cleared]}
+        assert request(ingest, fresh) == (200, {"accepted": True, "last_record_id": 42})
+        assert request(ingest, fresh)[0] == 200
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "genuine")
+        assert request(ingest, fresh)[0] == 200  # Replay preserves the stored origin.
+        assert not delivered  # Receipt acknowledgement is independent of ingest.
+        endpoint = f"http://127.0.0.1:{server.server_port}/v1/ingest/batch"
+
+        def drain(scope=binding, source=device, *, synthetic_only=False):
+            with psycopg.connect(restricted_dsn, autocommit=True) as conn:
+                return deliver_one(conn, device=source, binding=scope, endpoint=endpoint, token="ci-ingest", synthetic_only=synthetic_only)
+
+        assert drain((uuid.uuid4(), connector)) is False
+        assert drain((tenant, uuid.uuid4())) is False
+        assert drain(source="different-device") is False
+        with pytest.raises(ValueError, match="complete event"):
+            drain()
+        assert drain() is True  # A fresh connection retries the same identity.
+        assert drain() is False
+        assert delivered[0] == delivered[1]
+        received_tenant, auth, payload = delivered[1]
+        assert (received_tenant, auth, payload["connector_id"]) == (str(tenant), "Bearer ci-ingest", str(connector))
+        sent = payload["events"][0]
+        assert sent["external_id"].startswith("windows-receipt-v2:")
+        assert sent["event_id"] == 1102
+        assert sent["raw_event"] == {
+            "EventID": 1102,
+            "Channel": "Security",
+            "Provider": "Microsoft-Windows-Security-Auditing",
+            "synthetic": True,
+            "provenance": "windows_security_receipt",
+        }
+        assert not any(value in json.dumps(payload) for value in (device, "ci-host", "EventRecordID", "ci-only-"))
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "synthetic")
+        for channel, provider, event_id in (
+            ("System", "Microsoft-Windows-Kernel-Power", 41),
+            ("Application", "Application Hang", 1002),
+        ):
+            operational = event(42)
+            operational["System"].update(Channel=channel, EventID=event_id, Provider="unlisted", Level=2)
+            envelope = fresh | {"channel": channel, "events": [operational]}
+            assert request(ingest, envelope)[0] == 400
+            operational["System"]["Provider"] = provider
+            assert request(ingest, envelope) == (200, {"accepted": True, "last_record_id": 42})
+            assert request(ingest, envelope)[0] == 200
+        assert request(route, breakdown=True)[1]["events_received"] == 3
+        summary = request(route, breakdown=True, channels=True)[1]
+        assert (summary["events_received"], summary["source_epochs"]) == (5, 4)
+        assert [(row["channel"], row["event_id"], row["count"]) for row in summary["event_types"]] == [
+            ("Application", 1002, 1),
+            ("Security", 1102, 1),
+            ("Security", 4624, 2),
+            ("System", 41, 1),
+        ]
+        assert drain() and drain() and not drain()
+        operational_events = {item[2]["events"][0]["raw_event"]["Channel"]: item[2]["events"][0] for item in delivered[2:]}
+        assert operational_events["System"]["title"] == "Restart after an unclean shutdown"
+        assert operational_events["Application"]["title"] == "Application stopped responding"
+        assert len({sent["external_id"], *(row["external_id"] for row in operational_events.values())}) == 3
+        for row in operational_events.values():
+            assert row["severity"] == "medium" and row["hostname"] == f"windows-receipt-{connector}"
+            assert row["raw_event"]["Level"] == 2 and row["raw_event"]["synthetic"] is True
+            assert row["raw_event"]["provenance"] == "windows_operational_receipt"
+            assert "ci-host" not in json.dumps(row) and device not in json.dumps(row)
+        # These are manufactured metadata with three different stored origin flags.
+        for record_id, origin in [(43, "genuine"), (44, ""), (45, "synthetic")]:
+            monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", origin)
+            assert request(ingest, {**fresh, "events": [event(record_id)]})[0] == 200
+        previous = len(delivered)
+        assert drain(synthetic_only=True)
+        assert not drain(synthetic_only=True)
+        assert len(delivered) == previous + 1
+        assert delivered[-1][2]["events"][0]["raw_event"]["synthetic"] is True
+        assert db.execute(
+            "SELECT synthetic FROM windows_pilot.security_events_v2 "
+            "WHERE device_id=%s AND record_id IN (43,44) AND delivered_at IS NULL ORDER BY record_id",
+            (device,),
+        ).fetchall() == [(False,), (None,)]
         monkeypatch.setenv("AEGIS_WINDOWS_STAGING_DATABASE_URL", "postgresql://127.0.0.1:1/unavailable")
         assert request(route)[0] == 503
         assert request(ingest, batch)[0] == 503

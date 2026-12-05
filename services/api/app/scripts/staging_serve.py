@@ -47,11 +47,26 @@ def validate_environment(env: Mapping[str, str]) -> None:
         "AISOC_DEV_AUTH_BYPASS": "0",
         "AISOC_RUN_MIGRATIONS_ON_BOOT": "0",
         **dict.fromkeys(WORKERS, "false"),
-        **dict.fromkeys((f"AISOC_DISABLE_{name}" for name in ("KAFKA", "NEO4J", "CLICKHOUSE", "QDRANT")), "true"),
+        **dict.fromkeys((f"AISOC_DISABLE_{name}" for name in ("KAFKA", "NEO4J", "QDRANT")), "true"),
     }
     for key, expected in required.items():
         if env.get(key) != expected:
             raise ValueError(f"Invalid staging setting: {key}")
+    lake = env.get("AISOC_STAGING_LAKE_READS", "0")
+    if lake == "1":
+        host = env.get("CLICKHOUSE_HOST", "")
+        if (
+            not host
+            or host != env.get("AISOC_STAGING_CLICKHOUSE_HOST")
+            or env.get("CLICKHOUSE_SECURE") != "true"
+            or env.get("AISOC_DISABLE_CLICKHOUSE") != "false"
+            or not env.get("CLICKHOUSE_PASSWORD")
+            or not env.get("CLICKHOUSE_USER")
+            or env["CLICKHOUSE_USER"] == "default"
+        ):
+            raise ValueError("Invalid isolated staging ClickHouse configuration")
+    elif lake != "0" or env.get("AISOC_DISABLE_CLICKHOUSE") != "true":
+        raise ValueError("Invalid staging lake setting")
     if env.get("ENV", "production") != "production":
         raise ValueError("Conflicting staging environment")
     for key in SECRETS:
@@ -66,12 +81,27 @@ def validate_environment(env: Mapping[str, str]) -> None:
         raise ValueError("Invalid staging credential encryption key") from None
     if len(key_bytes) != 32:
         raise ValueError("Invalid staging credential encryption key")
-    database = urlsplit(env.get("DATABASE_URL", ""))
+    try:
+        database = urlsplit(env.get("DATABASE_URL", ""))
+        session_port = database.port in {None, 5432}
+    except ValueError:
+        raise ValueError("Invalid isolated staging database configuration") from None
+    project_ref = env.get("AISOC_STAGING_SUPABASE_PROJECT_REF", "")
+    if project_ref:
+        valid_login = (
+            re.fullmatch(r"[a-z0-9]{20}", project_ref) is not None
+            and (database.hostname or "").endswith(".pooler.supabase.com")
+            and session_port
+            and database.username == f"aisoc_app.{project_ref}"
+        )
+    else:
+        valid_login = database.username == "aisoc_app"
     if (
         database.scheme != "postgresql+asyncpg"
         or database.hostname != env.get("AISOC_STAGING_DB_HOST")
         or not database.hostname
-        or database.username != "aisoc_app"
+        or not valid_login
+        or database.fragment
         or not database.password
         or parse_qs(database.query).get("sslmode") != ["verify-full"]
     ):
@@ -97,8 +127,9 @@ def validate_environment(env: Mapping[str, str]) -> None:
 class ReadOnlyStaging:
     """Deny every capability except login, identity, alert reads and probes."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, lake_reads: bool = False) -> None:
         self.app = app
+        self.lake_reads = lake_reads
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -117,6 +148,7 @@ class ReadOnlyStaging:
                 or re.fullmatch(r"/api/v1/alerts/[0-9a-fA-F-]{36}", path) is not None
             )
             permitted |= method == "POST" and path == "/api/v1/auth/login"
+            permitted |= self.lake_reads and method == "POST" and path == "/api/v1/lake/sql"
             if not permitted:
                 from starlette.responses import JSONResponse  # noqa: PLC0415
 
@@ -144,11 +176,23 @@ def create_app() -> ASGIApp:
 
                 async with asyncio.timeout(3), engine.connect() as connection:
                     await connection.execute(text("SELECT 1 FROM tenants LIMIT 1"))
+                    safe_role = await connection.scalar(
+                        text(
+                            "SELECT current_user = 'aisoc_app' AND NOT r.rolsuper AND NOT r.rolbypassrls "
+                            "AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication "
+                            "AND c.relrowsecurity AND c.relforcerowsecurity "
+                            "AND NOT pg_has_role(current_user, c.relowner, 'MEMBER') "
+                            "FROM pg_roles r CROSS JOIN pg_class c "
+                            "WHERE r.rolname = current_user AND c.oid = 'public.alerts'::regclass"
+                        )
+                    )
+                    if safe_role is not True:
+                        raise RuntimeError("Unsafe staging database runtime role")
             except Exception:  # noqa: BLE001 -- response must not disclose connection details
                 return JSONResponse({"status": "database unavailable"}, status_code=503)
         return await call_next(request)
 
-    return ReadOnlyStaging(app)
+    return ReadOnlyStaging(app, lake_reads=os.environ.get("AISOC_STAGING_LAKE_READS") == "1")
 
 
 if __name__ == "__main__":

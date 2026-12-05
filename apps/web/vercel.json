@@ -3,7 +3,8 @@
     "deploymentEnabled": {
       "fix/trivy-dependency-remediation": false,
       "codex/windows-staging-readiness": false,
-      "codex/isolated-staging-api": false
+      "codex/isolated-staging-api": false,
+      "feat/windows-receipt-detection": false
     }
   },
   "headers": [
