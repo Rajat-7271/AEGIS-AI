@@ -1502,7 +1502,11 @@ async def update_task(
 
 async def _agents_proxy(method: str, path: str, **kwargs: Any) -> httpx.Response:
     safe_path = _validate_agents_path(path)
-    url = f"{_AGENTS_URL}{safe_path}"
+    # Internal hostport discovery can omit the scheme.
+    origin = _AGENTS_URL.strip().rstrip("/")
+    if "://" not in origin:
+        origin = f"http://{origin}"
+    url = f"{origin}{safe_path}"
     timeout = kwargs.pop("timeout", 30.0)
     headers = dict(kwargs.pop("headers", None) or {})
     if _AGENTS_SERVICE_TOKEN:

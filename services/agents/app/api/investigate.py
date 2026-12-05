@@ -385,7 +385,7 @@ async def _run_and_store(run_id: str, case_id: str, req: InvestigateRequest) -> 
                 if _runs[run_id]["status"] in _TERMINAL_STATUSES:
                     continue
                 state_data = event.get("state", {})
-                if event_type == "done" and state_data.get("status") != "completed":
+                if event_type == "done" and (state_data.get("status") != "completed" or state_data.get("error")):
                     event = {"error": state_data.get("error") or "Investigation did not complete."}
                     event_type = "error"
 
