@@ -76,7 +76,11 @@ def test_chat_round_trip(monkeypatch, endpoint, answer, route):
     else:
         assert "response_format" not in requests[0]
     if openrouter:
-        assert requests[0]["provider"] == {"require_parameters": True, "allow_fallbacks": False}
+        provider: dict[str, object] = {"require_parameters": True, "allow_fallbacks": False}
+        if route == "openrouter-nvidia-free":
+            provider["max_price"] = {"prompt": 0, "completion": 0, "request": 0}
+        assert requests[0]["provider"] == provider
+        assert all("models" not in request for request in requests)
     else:
         assert requests[0]["num_retries"] == 0
         assert requests[0]["disable_fallbacks"] is True
