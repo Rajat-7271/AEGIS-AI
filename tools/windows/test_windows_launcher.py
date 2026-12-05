@@ -43,6 +43,8 @@ exit $LASTEXITCODE
         encoding="utf-8",
     )
     environment = os.environ.copy()
+    # The CI shell can put PowerShell 7 modules ahead of Windows PowerShell modules.
+    environment["PSMODULEPATH"] = str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/Modules")
     environment.pop("AEGIS_WINDOWS_STAGING_TOKEN", None)
     result = subprocess.run(
         [
