@@ -13,7 +13,9 @@
 --
 -- Idempotent: CREATE SCHEMA IF NOT EXISTS + GRANT are re-applable no-ops.
 
-CREATE SCHEMA IF NOT EXISTS aisoc_bulk_close_backup AUTHORIZATION aisoc;
+-- The migration connection owns this schema on both self-hosted and managed
+-- PostgreSQL. Existing schemas keep their original owner.
+CREATE SCHEMA IF NOT EXISTS aisoc_bulk_close_backup AUTHORIZATION CURRENT_USER;
 
 GRANT USAGE, CREATE ON SCHEMA aisoc_bulk_close_backup TO aisoc_app;
 

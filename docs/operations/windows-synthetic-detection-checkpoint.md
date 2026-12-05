@@ -158,3 +158,22 @@ The Connectors view now explicitly describes receipt counts with the lake disabl
 The case Investigation proxy had passed a rejected Agents service credential back to the browser as HTTP 401. A real loopback HTTP regression reproduced the failure, and the candidate now returns HTTP 502 for that dependency failure while preserving the anonymous bearer challenge. The focused API suite passed 4 tests and skipped 7 configured-database tests. The offline Copilot fallback suite passed 23 tests. These checks establish transport and fallback behavior. Successful provider-backed Investigation and Copilot calls were outside the pilot authorization and remain unverified.
 
 Hosted provisioning is paused at the approved zero-cost gate. The linked Render tools do not establish whether a card or hard spending stop is present, and the browser could not open the billing screen. Vercel returned read-only project inventory, while the CLI could not verify team status. No hosted changes or telemetry transmissions were made during the verification.
+
+### Authorized setup status
+
+The owner confirmed Render has no card and sufficient quota, and confirmed Vercel Hobby with Preview quota. The approved GitHub branch now points to `31625f3da365390b5da5abae28908641c9b30461`. GitHub’s tree hash exactly matches the local candidate at `67bd6db`. The connector-created commit has a different commit ID from the local revision. Production branches were outside this setup.
+
+- GitHub branch `feat/windows-receipt-detection` contains the reviewed candidate.
+- Vercel project `aegis-windows-synthetic-staging` was created with Standard Protection and no deployment. Preview-only settings enable the isolated staging guard (`AISOC_STAGING_ONLY=1`) and disable lake reads (`AISOC_STAGING_LAKE_READS=0`). The preview API hostname and URL still need to be bound to the verified pilot service.
+- Render reports `aegis-windows-pilot-pg` available on the Free plan in Frankfurt, PostgreSQL 16. The provider recorded expiry on 4 January 2027. The tool surfaced instance metadata but no administrator connection URL. The external IP allowlist was empty at the readiness check.
+- The remaining two pilot databases, role provisioning, migrations, Render web services, Vercel Preview and hosted fixtures are gated on a verified-TLS administrator connection and a narrow allowlist. No telemetry was sent.
+
+Ten receipt UI tests, four staging routing tests and 46 staging boundary checks passed. The updated API image built successfully. The updated web source compiled and prerendered, but Docker Desktop’s connection closed during image export. Its engine and the laptop console port were unavailable afterward. The existing stack was never stopped or restarted by this work. The ACL test container was stopped after its checks and no volume was deleted.
+
+### Hosted PostgreSQL verified
+
+The Windows runner authenticated to the dedicated Frankfurt instance with `sslmode=verify-full`. The preflight observed PostgreSQL 16, 100 maximum connections and one client session. Render reported 4.84% of 1 GB used before the migrations. The credential file now inherits no access rules and allows only the Windows owner, SYSTEM and local Administrators. Docker Desktop was available with all 12 laptop containers running. No laptop service was restarted for this check.
+
+Both named pilot databases were created with separate restricted runtime logins. The receipt schema applied twice and had zero rows with RLS enabled. The strict application migration ledger reached 135 of 135 and confirmed forced alert RLS. The managed PostgreSQL migration owner exposed two compatibility issues. Migration 061 now leaves an already restricted role unchanged, while still requiring elevated roles to be remediated. Migration 099 assigns a new backup schema to the actual migration owner. Each runtime login authenticated to its own database over verified TLS and was explicitly denied access to the sibling database.
+
+The API, receipt and Fusion images were tested from the Windows Docker runner. Each required an explicit OS CA bundle to authenticate to Render using verified TLS. The staging configurations set it. The owner approved temporary Frankfurt egress ranges for the two hosted web services and chose to enter service secrets directly in Render. The two-hour acceptance window has not started. The pilot database still permits only the Windows runner. The hosted services, Preview deployment and synthetic event submission are pending.

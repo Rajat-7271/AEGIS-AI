@@ -32,6 +32,8 @@ services:
         value: "2"
       - key: DATABASE_MAX_OVERFLOW
         value: "0"
+      - key: PGSSLROOTCERT
+        value: /etc/ssl/certs/ca-certificates.crt
       - key: KAFKA_BOOTSTRAP_SERVERS
         value: ""
       - key: AISOC_ALLOW_CLEARTEXT_DB

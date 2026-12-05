@@ -45,6 +45,7 @@ services:
       KAFKA_SECURITY_PROTOCOL: PLAINTEXT
       AISOC_ALLOW_CLEARTEXT_KAFKA: "1"
       AISOC_ALLOW_CLEARTEXT_DB: "0"
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
       REDIS_URL: redis://redis:6379/1
     mem_limit: 256m
     healthcheck:
@@ -73,6 +74,7 @@ services:
       AISOC_DETECTION_ENGINE_ENABLED: "true"
       AISOC_UEBA_FUSION_ENABLED: "false"
       AISOC_FUSE_ENRICHMENT: "false"
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
     mem_limit: 512m
   drain:
     profiles: [manual]
@@ -84,6 +86,7 @@ services:
     env_file: ${STAGING_DELIVERY_ENV_FILE:?set the separate delivery env file}
     environment:
       AEGIS_WINDOWS_RECEIPT_INGEST_URL: http://127.0.0.1:8080/v1/ingest/batch
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
     command: [python, /app/tools/windows/receipt_detection_bridge.py, --deliver-receipts, --synthetic-only, --limit, "20"]
     mem_limit: 128m
 networks:

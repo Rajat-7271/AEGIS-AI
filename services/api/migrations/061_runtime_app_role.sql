@@ -104,7 +104,10 @@
 -- deployment fails at connect time instead of coming up on a credential that
 -- is public knowledge. Attributes are re-asserted on every apply: this is the
 -- security property, and re-applying must converge on it however the role got
--- into its current state.
+-- into its current state. PostgreSQL reserves even explicit NOSUPERUSER and
+-- NOBYPASSRLS changes for superusers. Leave a safe role unchanged so a managed
+-- database owner can apply the migration. An elevated role must be reduced
+-- successfully before any grants below are applied.
 
 DO $$
 BEGIN
@@ -112,11 +115,16 @@ BEGIN
         CREATE ROLE aisoc_app NOLOGIN;
         RAISE NOTICE 'created role aisoc_app (NOLOGIN). Set a password and LOGIN before pointing DATABASE_URL at it.';
     END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'aisoc_app'
+          AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
+    ) THEN
+        ALTER ROLE aisoc_app
+            WITH NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
+    END IF;
 END
 $$;
-
-ALTER ROLE aisoc_app
-    WITH NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
 
 COMMENT ON ROLE aisoc_app IS
     'AiSOC runtime role: DML only, subject to row-level security. Migrations run as the table owner, not as this role.';
