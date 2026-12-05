@@ -58,3 +58,41 @@ def test_poll_distinguishes_user_from_service_authentication(monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_launch_rejection_does_not_advance_case_or_alerts(monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    tenant, case_id, alert_id = uuid4(), uuid4(), uuid4()
+    app = FastAPI()
+    app.include_router(cases.router, prefix="/api/v1")
+    db = AsyncMock()
+    db.execute.return_value = SimpleNamespace(fetchone=lambda: SimpleNamespace(alert_ids=[alert_id], status="new"))
+
+    async def analyst():
+        return deps.CurrentUser(uuid4(), tenant, "admin", "analyst@example.invalid")
+
+    async def case_db():
+        return db
+
+    app.dependency_overrides[deps.get_current_user] = analyst
+    app.dependency_overrides[deps.get_db] = case_db
+    monkeypatch.setattr(cases, "_resolve_case_id", AsyncMock(return_value=case_id))
+    evidence = {"alerts": [{"id": str(alert_id), "raw_event": {"fixture": True}}]}
+    monkeypatch.setattr(cases, "_investigation_evidence", AsyncMock(return_value=("Authorized case", evidence)))
+    proxy = AsyncMock(return_value=httpx.Response(503))
+    monkeypatch.setattr(cases, "_agents_proxy", proxy)
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/cases/{case_id}/investigate",
+            json={"alert_summary": "Analyst note", "raw_alert": {"untrusted": True}},
+        )
+
+    assert response.status_code == 503
+    assert proxy.await_args.kwargs["json"]["raw_alert"] == evidence
+    assert proxy.await_args.kwargs["headers"] == {"X-AiSOC-Tenant-ID": str(tenant)}
+    assert db.execute.await_count == 1
+    db.commit.assert_not_awaited()
