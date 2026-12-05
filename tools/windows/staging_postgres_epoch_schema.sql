@@ -30,7 +30,8 @@ ALTER TABLE windows_pilot.security_events_v2
     ADD COLUMN IF NOT EXISTS delivery_id uuid,
     ADD COLUMN IF NOT EXISTS delivery_tenant uuid,
     ADD COLUMN IF NOT EXISTS delivery_connector uuid,
-    ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+    ADD COLUMN IF NOT EXISTS delivered_at timestamptz,
+    ADD COLUMN IF NOT EXISTS synthetic boolean;
 CREATE INDEX IF NOT EXISTS security_events_v2_delivery_idx
     ON windows_pilot.security_events_v2 (device_id, delivery_tenant, delivery_connector, received_at, delivery_id)
     WHERE delivery_id IS NOT NULL AND delivered_at IS NULL;

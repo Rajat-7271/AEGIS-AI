@@ -37,7 +37,7 @@ def deliver_one(connection, *, device, binding, endpoint, token):
     with connection.transaction(), connection.cursor() as cursor:
         cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
         cursor.execute(
-            "SELECT delivery_id, event_id, event_json #>> '{System,TimeCreated}', received_at "
+            "SELECT delivery_id, event_id, event_json #>> '{System,TimeCreated}', received_at, synthetic "
             "FROM windows_pilot.security_events_v2 "
             "WHERE device_id=%s AND delivery_tenant=%s AND delivery_connector=%s "
             "AND delivery_id IS NOT NULL AND delivered_at IS NULL "
@@ -47,7 +47,10 @@ def deliver_one(connection, *, device, binding, endpoint, token):
         row = cursor.fetchone()
         if row is None:
             return False
-        delivery_id, event_id, timestamp, received_at = row
+        delivery_id, event_id, timestamp, received_at, synthetic = row
+        receipt_metadata = {"EventID": event_id, "provenance": "windows_security_receipt"}
+        if synthetic is not None:
+            receipt_metadata["synthetic"] = synthetic
         event = {
             "source": "windows_event",
             "external_id": f"windows-receipt-v2:{delivery_id}",
@@ -56,7 +59,7 @@ def deliver_one(connection, *, device, binding, endpoint, token):
             "event_id": event_id,
             "hostname": f"windows-receipt-{connector}",
             "created_at": received_at.astimezone(UTC).isoformat(),
-            "raw_event": {"EventID": event_id, "synthetic": False, "provenance": "windows_security_receipt"},
+            "raw_event": receipt_metadata,
         }
         try:
             created = datetime.fromisoformat(timestamp)

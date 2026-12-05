@@ -53,7 +53,8 @@ def test_windows_metadata_reaches_the_compiled_detection(monkeypatch, tmp_path, 
         "ocsf_event": {"raw_data": json.dumps(event), "device": {"name": f"synthetic-{run_id}"}},
     }
     engine = DetectionEngine()
-    matching = [hit for hit in engine.evaluate(message) if hit.rule_id == RULE_ID]
+    hits = engine.evaluate(message)
+    matching = [hit for hit in hits if hit.rule_id == RULE_ID]
     assert bool(matching) is should_match
     if should_match:
         alert = engine.build_alert(message, matching[0])
@@ -61,4 +62,8 @@ def test_windows_metadata_reaches_the_compiled_detection(monkeypatch, tmp_path, 
         assert str(alert.tenant_id) == tenant
         assert alert.title == "Windows Event Log Cleared"
         assert alert.severity.value == "critical"
+    else:
+        for hit in hits:
+            alert = engine.build_alert(message, hit)
+            assert alert is None or alert.severity.value != "critical"
     assert event["raw_event"]["System"]["EventID"] == event_id

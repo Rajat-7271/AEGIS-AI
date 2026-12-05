@@ -201,10 +201,12 @@ def application(environ, start_response):
 
         try:
             binding = configured_binding()
-        except ValueError:
+            origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
+            synthetic = {"": None, "genuine": False, "synthetic": True}[origin]
+        except (KeyError, ValueError):
             return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
-            result = accept_epoch_batch_postgres(conn, payload, delivery_binding=binding)
+            result = accept_epoch_batch_postgres(conn, payload, delivery_binding=binding, synthetic=synthetic)
     except (InvalidBatch, SourceIdentityError, ValueError, UnicodeError):
         return _reply(start_response, "400 Bad Request", {"error": "invalid_batch"})
     except Exception:

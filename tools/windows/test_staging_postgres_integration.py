@@ -485,6 +485,7 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         tenant, connector = binding
         monkeypatch.setenv("AEGIS_WINDOWS_STAGING_TENANT_ID", str(tenant))
         monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID", str(connector))
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "synthetic")
         assert request(route, breakdown=True)[1]["detection_pipeline"] == "queue_enabled"
         assert request(route)[1]["detection_pipeline"] == "not_connected"
         assert request(ingest, batch)[0] == 200  # Historical replay does not enroll.
@@ -493,6 +494,8 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         fresh = {**batch, "events": [cleared]}
         assert request(ingest, fresh) == (200, {"accepted": True, "last_record_id": 42})
         assert request(ingest, fresh)[0] == 200
+        monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "genuine")
+        assert request(ingest, fresh)[0] == 200  # Replay preserves the stored origin.
         assert not delivered  # Receipt acknowledgement is independent of ingest.
         endpoint = f"http://127.0.0.1:{server.server_port}/v1/ingest/batch"
 
@@ -513,7 +516,7 @@ def test_wsgi_real_http_receipts_auth_and_postgres(db, monkeypatch, tmp_path):
         sent = payload["events"][0]
         assert sent["external_id"].startswith("windows-receipt-v2:")
         assert sent["event_id"] == 1102
-        assert sent["raw_event"] == {"EventID": 1102, "synthetic": False, "provenance": "windows_security_receipt"}
+        assert sent["raw_event"] == {"EventID": 1102, "synthetic": True, "provenance": "windows_security_receipt"}
         assert not any(value in json.dumps(payload) for value in (device, "ci-host", "EventRecordID", "ci-only-"))
         monkeypatch.setenv("AEGIS_WINDOWS_STAGING_DATABASE_URL", "postgresql://127.0.0.1:1/unavailable")
         assert request(route)[0] == 503
