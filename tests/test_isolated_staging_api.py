@@ -38,6 +38,21 @@ def environment():
     return env
 
 
+def test_receipt_blueprint_is_manual_and_synthetic():
+    import yaml
+
+    blueprint = yaml.safe_load((ROOT / "infra/render/windows-receipt-staging.yaml").read_text())
+    (service,) = blueprint["services"]
+    assert blueprint["previews"]["generation"] == "off"
+    assert service["plan"] == "free" and service["autoDeployTrigger"] == "off"
+    assert service["branch"] == "feat/windows-receipt-detection"
+    env = {var["key"]: var for var in service["envVars"]}
+    assert env["AEGIS_WINDOWS_RECEIPT_ORIGIN"]["value"] == "synthetic"
+    for key in ("AEGIS_WINDOWS_STAGING_TOKEN", "AEGIS_WINDOWS_STAGING_READ_TOKEN", "AEGIS_WINDOWS_STAGING_DATABASE_URL"):
+        assert env[key] == {"key": key, "sync": False}
+    assert "AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN" not in env
+
+
 def test_blueprint_and_environment():
     staging.validate_environment(environment())
 
@@ -112,6 +127,7 @@ def test_websocket_capability_denied():
         ("GET", "/api/v1/auth/me", True),
         ("POST", "/api/v1/auth/login", True),
         ("POST", "/v1/ingest/batch", False),
+        ("POST", "/api/v1/lake/sql", False),
         ("POST", "/api/v1/connectors", False),
         ("POST", "/api/v1/alerts/a/escalate", False),
         ("GET", "/docs", False),
@@ -128,6 +144,34 @@ def test_staging_transport_capabilities(method, path, allowed):
     response = TestClient(staging.ReadOnlyStaging(downstream)).request(method, path)
     assert response.status_code == (200 if allowed else 403)
     assert "secret" not in json.dumps(response.json())
+
+
+def test_opt_in_lake_requires_verified_transport_and_keeps_scope():
+    from starlette.responses import JSONResponse
+    from starlette.testclient import TestClient
+
+    env = environment()
+    env.update(
+        AISOC_STAGING_LAKE_READS="1",
+        AISOC_DISABLE_CLICKHOUSE="false",
+        AISOC_STAGING_CLICKHOUSE_HOST="isolated-lake.invalid",
+        CLICKHOUSE_HOST="isolated-lake.invalid",
+        CLICKHOUSE_USER="staging_reader",
+        CLICKHOUSE_PASSWORD="synthetic",
+        CLICKHOUSE_SECURE="true",
+    )
+    staging.validate_environment(env)
+    for key in ("CLICKHOUSE_SECURE", "AISOC_STAGING_CLICKHOUSE_HOST", "CLICKHOUSE_PASSWORD"):
+        with pytest.raises(ValueError, match="isolated staging ClickHouse"):
+            staging.validate_environment({**env, key: ""})
+
+    async def downstream(scope, receive, send):
+        await JSONResponse({"forwarded": True})(scope, receive, send)
+
+    client = TestClient(staging.ReadOnlyStaging(downstream, lake_reads=True))
+    assert client.post("/api/v1/lake/sql").status_code == 200
+    assert client.post("/api/v1/lake/sql/other").status_code == 403
+    assert client.post("/api/v1/lake/saved").status_code == 403
 
 
 def test_real_application_refuses_missing_database_and_anonymous_auth():
@@ -162,7 +206,15 @@ def test_real_application_refuses_missing_database_and_anonymous_auth():
     code = """
 from app.scripts.staging_serve import create_app
 from starlette.testclient import TestClient
-client = TestClient(create_app())
+app = create_app()
+from app import main
+calls = []
+async def record_lake_ddl():
+    calls.append("lake DDL")
+main.init_lake_schema = record_lake_ddl
+with TestClient(app):
+    assert not calls, "staging runtime must never run lake DDL"
+client = TestClient(app)
 assert client.get('/livez').status_code == 200
 assert client.get('/readyz').status_code == 503
 assert client.get('/readyz').json() == {'status': 'database unavailable'}

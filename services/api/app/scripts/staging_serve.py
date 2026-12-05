@@ -47,11 +47,26 @@ def validate_environment(env: Mapping[str, str]) -> None:
         "AISOC_DEV_AUTH_BYPASS": "0",
         "AISOC_RUN_MIGRATIONS_ON_BOOT": "0",
         **dict.fromkeys(WORKERS, "false"),
-        **dict.fromkeys((f"AISOC_DISABLE_{name}" for name in ("KAFKA", "NEO4J", "CLICKHOUSE", "QDRANT")), "true"),
+        **dict.fromkeys((f"AISOC_DISABLE_{name}" for name in ("KAFKA", "NEO4J", "QDRANT")), "true"),
     }
     for key, expected in required.items():
         if env.get(key) != expected:
             raise ValueError(f"Invalid staging setting: {key}")
+    lake = env.get("AISOC_STAGING_LAKE_READS", "0")
+    if lake == "1":
+        host = env.get("CLICKHOUSE_HOST", "")
+        if (
+            not host
+            or host != env.get("AISOC_STAGING_CLICKHOUSE_HOST")
+            or env.get("CLICKHOUSE_SECURE") != "true"
+            or env.get("AISOC_DISABLE_CLICKHOUSE") != "false"
+            or not env.get("CLICKHOUSE_PASSWORD")
+            or not env.get("CLICKHOUSE_USER")
+            or env["CLICKHOUSE_USER"] == "default"
+        ):
+            raise ValueError("Invalid isolated staging ClickHouse configuration")
+    elif lake != "0" or env.get("AISOC_DISABLE_CLICKHOUSE") != "true":
+        raise ValueError("Invalid staging lake setting")
     if env.get("ENV", "production") != "production":
         raise ValueError("Conflicting staging environment")
     for key in SECRETS:
@@ -97,8 +112,9 @@ def validate_environment(env: Mapping[str, str]) -> None:
 class ReadOnlyStaging:
     """Deny every capability except login, identity, alert reads and probes."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, lake_reads: bool = False) -> None:
         self.app = app
+        self.lake_reads = lake_reads
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -117,6 +133,7 @@ class ReadOnlyStaging:
                 or re.fullmatch(r"/api/v1/alerts/[0-9a-fA-F-]{36}", path) is not None
             )
             permitted |= method == "POST" and path == "/api/v1/auth/login"
+            permitted |= self.lake_reads and method == "POST" and path == "/api/v1/lake/sql"
             if not permitted:
                 from starlette.responses import JSONResponse  # noqa: PLC0415
 
@@ -148,7 +165,7 @@ def create_app() -> ASGIApp:
                 return JSONResponse({"status": "database unavailable"}, status_code=503)
         return await call_next(request)
 
-    return ReadOnlyStaging(app)
+    return ReadOnlyStaging(app, lake_reads=os.environ.get("AISOC_STAGING_LAKE_READS") == "1")
 
 
 if __name__ == "__main__":

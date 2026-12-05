@@ -65,3 +65,19 @@ def test_wsgi_authenticated_rate_limit(wsgi_request, monkeypatch):
     assert wsgi_request(HTTP_AUTHORIZATION="Bearer wrong")[0] == 401
     monkeypatch.setattr(staging_epoch_wsgi.time, "monotonic", lambda: 62.0)
     assert wsgi_request()[0] == 403
+
+
+def test_split_read_credential_cannot_upload(wsgi_request, monkeypatch):
+    read_auth = "Bearer synthetic-" + "b" * 32
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_READ_TOKEN", read_auth[7:])
+    status = {"REQUEST_METHOD": "GET", "PATH_INFO": "/v2/windows-security/status"}
+    assert wsgi_request(**status)[0] == 401
+    assert wsgi_request(HTTP_AUTHORIZATION=read_auth)[0] == 401
+    # The unused database address is reached only after successful auth.
+    assert wsgi_request(**status, HTTP_AUTHORIZATION=read_auth) == (503, {"error": "storage_unavailable"})
+    assert wsgi_request()[0] == 403
+
+
+def test_equal_read_and_upload_credentials_fail_closed(wsgi_request, monkeypatch):
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_READ_TOKEN", "synthetic-" + "a" * 32)
+    assert wsgi_request() == (503, {"error": "not_configured"})

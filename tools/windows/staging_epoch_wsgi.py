@@ -38,6 +38,10 @@ def _reply(start_response, status, payload):
     return [body]
 
 
+def valid_token(token: str) -> bool:
+    return len(token) >= 32 and token.isascii() and not any(c in token for c in "\r\n")
+
+
 def application(environ, start_response):
     """Fail closed: authentication precedes any database access."""
     method = environ.get("REQUEST_METHOD")
@@ -47,9 +51,17 @@ def application(environ, start_response):
     if not is_readiness and not is_status and (method != "POST" or route != "/v2/windows-security/events"):
         return _reply(start_response, "404 Not Found", {"error": "not_found"})
     token = os.environ.get("AEGIS_WINDOWS_STAGING_TOKEN", "")
+    # When configured, the API only receives the read credential. Existing
+    # receivers retain the shared-token contract until explicitly split.
+    read_token = os.environ.get("AEGIS_WINDOWS_STAGING_READ_TOKEN")
+    if read_token is not None:
+        if read_token == token or not valid_token(read_token):
+            return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+        if is_readiness or is_status:
+            token = read_token
     device = os.environ.get("AEGIS_WINDOWS_DEVICE_ID", "")
     dsn = os.environ.get("AEGIS_WINDOWS_STAGING_DATABASE_URL", "")
-    if len(token) < 32 or not token.isascii() or any(c in token for c in "\r\n") or not device or not dsn:
+    if not valid_token(token) or not device or not dsn:
         return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
     auth = environ.get("HTTP_AUTHORIZATION", "")
     try:

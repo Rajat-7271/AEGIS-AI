@@ -1,6 +1,8 @@
 -- Separate v2 staging table. Never run on production.
 -- A verified source_epoch is required to disambiguate reused EventRecordID.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 CREATE SCHEMA IF NOT EXISTS windows_pilot;
 -- Membership is granted separately to the dedicated staging database login.
 -- No browser/authenticated/anon role receives this capability.

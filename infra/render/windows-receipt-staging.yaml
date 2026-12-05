@@ -1,0 +1,27 @@
+# New synthetic-only staging receiver. Review before creating a Blueprint.
+previews:
+  generation: 'off'
+services:
+  - type: web
+    name: aegis-windows-receipt-synthetic-staging
+    runtime: python
+    plan: free
+    autoDeployTrigger: 'off'
+    branch: feat/windows-receipt-detection
+    buildCommand: pip install -r tools/windows/staging-requirements.txt
+    startCommand: gunicorn --chdir tools/windows staging_epoch_wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 30
+    envVars:
+      - key: AEGIS_WINDOWS_RECEIPT_ORIGIN
+        value: synthetic
+      - key: AEGIS_WINDOWS_DEVICE_ID
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_DATABASE_URL
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_TENANT_ID
+        sync: false
+      - key: AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_TOKEN
+        sync: false
+      - key: AEGIS_WINDOWS_STAGING_READ_TOKEN
+        sync: false
