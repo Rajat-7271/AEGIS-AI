@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "artifacts-only/production-oci": false,
       "fix/trivy-dependency-remediation": false,
       "codex/windows-staging-readiness": false,
       "codex/isolated-staging-api": false,

@@ -88,7 +88,9 @@ The Windows host has no PostgreSQL client on PATH. PostgreSQL's listed Windows b
 
 The web application, alert list/detail, cases and existing report access can use Core, Agents and the Supabase application database with the Windows runner, receipt store, Kafka and ClickHouse offline. Offer the public landing page and authenticated application, with the event lake labelled unavailable. Verify the production sign-in policy and keep demo credentials and provider-backed features outside this release. Free-tier sleep limits still apply to public Blitz apps.
 
-The current candidate is **conditional**. Leaving the dedicated Windows receiver offline closes its own intake. Core still exposes the independent `POST /api/v1/windows-security/batch` compatibility route. It writes to the Core application store and accepts a valid tenant `connector-push` token. Core can also issue these tokens through its inbox API. Unset receipt-status variables and `AISOC_DISABLE_KAFKA=true` do not disable this compatibility route. Before Stage 1, prove the POST is denied at the direct Core origin and through Vercel even with a valid synthetic scoped token in a disposable or expressly approved test. A browser-only rewrite, lack of existing tokens and anonymous 401 are insufficient. Use a verified Core-origin route block or a small fail-closed application setting that rejects the request before reading its body or opening the database. No route-block facility was verified on the existing Blitz app. If an application change is required, review and test it on a separately approved revision. The direct write path and the disabled state of the separate receiver and runner are both release gates.
+Local Core permanently removes `POST /api/v1/windows-security/batch` and its token lookup and write code. Its Windows router is mounted once. Authenticated `GET /api/v1/windows-security/events` and `GET /api/v1/windows-security/status` retain their existing permission and tenant checks. The database migration and historical rows remain in place. The old direct sender modes are retired. The tested PR revision lacks this closure and must not be promoted as-is. Authorize a reviewed PR update and rebuild Core from the closing revision before any release.
+
+Direct Core and a local Next process using the real Vercel rewrite configuration returned 404 for anonymous and correctly signed synthetic requests. The valid fixture token and both empty destination tables were verified in isolated PostgreSQL 17.11. The web-only profiles do not publish the separate Go `/v1/ingest/batch` or receipt receiver `/v2/windows-security/events` endpoints. Core and the Next proxy returned 404 on both, and on `/api/v1/ingest/batch`. These are services for the later private runner, not alternate paths through the public console. Inbox token issuance does not re-enable the retired route.
 
 ### Deployment-window settings
 
@@ -109,7 +111,33 @@ Management view verified both saved environments have a pending restart. Secret 
 2. Approve the backup scope, protected host and isolated restore first. Follow the [PostgreSQL 17 recovery procedure](supabase-postgresql17-recovery.md). Prove upgrading the 133-entry production-shaped clone with 061, 099 and 121, and check the previous Core and Agents can still use the upgraded schema. Record recovery-point and time targets, archive availability and a verified alternate restore target.
 3. Before the approved merge window, account for Core's automatic deploy-on-push from `release/public-mvp`. Separate approval to pause that trigger enables staged deployment with exact artifacts. Otherwise treat the merge as the Core deployment action and complete all gates before it. Keep the old Vercel alias and captured previous Blitz configurations available. During the authorized window freeze writes, capture the final encrypted backup, apply strict Core migrations in order, activate verified Core and Agents pins with corrected bindings, validate service authentication and provider/intake denial, and promote the exact Vercel release only after the backends pass.
 4. Smoke authenticated Owner list/detail, separate Peer denial including a spoofed header, anonymous 401, approved case/report access, and no external provider request. Verify the lake and Windows UI messaging. Check both direct Core and same-origin Windows legacy write-path denial with synthetic evidence as above. Expose normal traffic only after these gates pass.
-5. If authentication, tenant isolation, provider or Windows gating, migration, quotas or capacity fail, keep intake closed and stop cutover. Restore the original Vercel alias to `dpl_3mu5w566jscDX8xzKNgC61Hs37xo` if it moved. Restore both captured Blitz digests and their environment bindings under the approved rollback plan. Keep the upgraded database only if the rehearsed rollback artifacts can use it. Otherwise restore the sealed pre-change archive into a separate target, validate role grants and data, reconcile post-snapshot writes, and switch only under explicit database-routing authorization. A Git revert alone would trigger another Core deployment when the branch trigger is on.
+5. If authentication, tenant isolation, provider or Windows gating, migration, quotas or capacity fail, keep intake closed and stop cutover. Restore the original Vercel alias to `dpl_3mu5w566jscDX8xzKNgC61Hs37xo` if it moved. Restore both captured Blitz digests and their environment bindings only under the approved rollback plan. An old Core image containing the POST route needs an independently verified direct-origin denial before becoming public. If that cannot be done, keep Core unavailable or roll forward to a verified intake-closed image. Keep the upgraded database only if the rehearsed rollback artifacts can use it. Otherwise restore the sealed pre-change archive into a separate target, validate role grants and data, reconcile post-snapshot writes, and switch only under explicit database-routing authorization. A Git revert alone would trigger another Core deployment when the branch trigger is on.
+
+### Post-deployment HTTP gate
+
+Run only in the separately approved synthetic smoke window, with the receiver and runner stopped. Pin `CORE_ORIGIN=https://aegis-ai.rajat.prod.page` and set `CONSOLE_ORIGIN` to the canonical production alias read from Vercel project `prj_MQFOGGCNu7NR9zaNLqKiGpyIgRg1` for the approved deployment. Verify their revisions and reachability first. An authorized read-only AEGIS session must reach `GET /api/v1/windows-security/status` on each origin and receive 200 with `configured: false` for the web-only profile. An unauthenticated GET must return 401. This distinguishes an application response from Vercel deployment protection, a sleeping app or the wrong target.
+
+Create an approved synthetic-only tenant fixture, unique synthetic external event ID and active `connector-push` token for the fixture tenant. Use a protected regular file with the exact synthetic JSON batch bytes. If the token has an HMAC secret, sign those exact bytes. Put the bearer, fixture tenant header and signature into a separate access-restricted curl header file, one header per line. Do not echo it or embed tokens in URLs, shell snippets, CI or evidence. If production has no approved synthetic tenant and token, hold cutover and obtain a disposable deployment of the same reviewed artifacts with that fixture.
+
+```bash
+set -euo pipefail
+: "${CONSOLE_ORIGIN:?set the verified production alias}"
+: "${SYNTHETIC_BATCH:?set the protected synthetic JSON file}"
+: "${SIGNED_HEADERS:?set the protected curl header file}"
+CORE_ORIGIN=https://aegis-ai.rajat.prod.page
+for origin in "$CORE_ORIGIN" "$CONSOLE_ORIGIN"; do
+  for path in /api/v1/windows-security/batch /api/v1/ingest/batch /v1/ingest/batch /v2/windows-security/events; do
+    anon=$(curl -q --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \
+      --header 'Content-Type: application/json' --data-binary "@$SYNTHETIC_BATCH" "$origin$path")
+    signed=$(curl -q --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \
+      --header 'Content-Type: application/json' --header "@$SIGNED_HEADERS" --data-binary "@$SYNTHETIC_BATCH" "$origin$path")
+    printf '%s %s anonymous=%s signed=%s\n' "$origin" "$path" "$anon" "$signed"
+    if [[ "$anon" != 404 || "$signed" != 404 ]]; then exit 1; fi
+  done
+done
+```
+
+Check only the synthetic marker in the authorized database scope before and after. The legacy table uses UUIDv5 with the URL namespace and the batch's synthetic external ID. Require the marker to be absent and verify no test receipt or delivery was acknowledged. Production Database and telemetry remain outside the pre-approval checks. Treat any redirect, 2xx or response other than 404 on the four canonical POSTs as a hold. Revoke the disposable test credential and preserve redacted HTTP and database evidence. Never probe or wake the separate receipt service.
 
 ## Stage 2 — Durable receipts without paid hosting
 

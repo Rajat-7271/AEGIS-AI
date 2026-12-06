@@ -1,0 +1,160 @@
+name: Build-only release OCI
+
+on:
+  push:
+    branches: [artifacts-only/production-oci]
+    paths: [.github/workflows/release-oci-build-only.yml]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed 40-character source commit
+        required: true
+        type: string
+      component:
+        description: Build one OCI image
+        required: true
+        type: choice
+        options: [core, agents, web, receipts, ingest, fusion]
+      archive_budget_bytes:
+        description: Verified free artifact allowance in bytes, or zero for digest evidence only
+        default: '0'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-oci-build-only
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Rajat-7271/AEGIS-AI' && github.event.repository.private == false && github.ref == 'refs/heads/artifacts-only/production-oci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SOURCE: ${{ inputs.source || vars.AEGIS_OCI_BUILD_SOURCE }}
+      COMPONENT: ${{ inputs.component || vars.AEGIS_OCI_BUILD_COMPONENT }}
+      ARCHIVE_BUDGET: ${{ inputs.archive_budget_bytes || vars.AEGIS_OCI_ARCHIVE_BUDGET_BYTES || '0' }}
+
+    steps:
+      - name: Validate the source, component and storage cap
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]] || { echo 'An exact reviewed commit SHA is required'; exit 1; }
+          [[ "$ARCHIVE_BUDGET" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo 'Invalid artifact budget'; exit 1; }
+          (( ARCHIVE_BUDGET <= 209715200 )) || { echo 'Artifact budget exceeds the 200 MiB ceiling'; exit 1; }
+          case "$COMPONENT" in
+            core) context=services/api; dockerfile=services/api/Dockerfile ;;
+            agents) context=services/agents; dockerfile=services/agents/Dockerfile ;;
+            web) context=.; dockerfile=apps/web/Dockerfile ;;
+            receipts) context=tools/windows; dockerfile=tools/windows/Dockerfile.staging ;;
+            ingest) context=services/ingest; dockerfile=services/ingest/Dockerfile ;;
+            fusion) context=services/fusion; dockerfile=services/fusion/Dockerfile ;;
+            *) echo 'Select one reviewed component'; exit 1 ;;
+          esac
+          printf 'BUILD_CONTEXT=%s\nBUILD_DOCKERFILE=%s\n' "$context" "$dockerfile" >> "$GITHUB_ENV"
+          free_kib=$(df -Pk "$RUNNER_TEMP" | awk 'END { print $4 }')
+          (( free_kib >= 8 * 1024 * 1024 )) || { echo 'Less than 8 GiB of build scratch space'; exit 1; }
+
+      - name: Check out the reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+
+      - name: Build the OCI archive locally on the runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          out="$RUNNER_TEMP/aegis-oci"
+          mkdir -p "$out"
+          args=()
+          if [[ "$COMPONENT" == web ]]; then
+            args+=(--build-arg NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE=1)
+          fi
+          docker buildx version
+          docker buildx create --name aegis-release --driver docker-container --use
+          docker buildx inspect --bootstrap
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --label "org.opencontainers.image.revision=$SOURCE" \
+            --metadata-file "$out/build-metadata.json" \
+            --output "type=oci,dest=$out/image.oci.tar" \
+            --file "$BUILD_DOCKERFILE" "${args[@]}" "$BUILD_CONTEXT"
+
+      - name: Verify image identity and enforce the upload limit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/aegis-oci"
+          python - "$out/image.oci.tar" "$SOURCE" "$out/build-metadata.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import hashlib
+          import json
+          import sys
+          import tarfile
+          from pathlib import Path
+
+          archive, source, metadata = sys.argv[1:]
+          with tarfile.open(archive, "r:") as image:
+              def read(name):
+                  with image.extractfile(name) as stream:
+                      return stream.read()
+
+              def blob(descriptor):
+                  algorithm, expected = descriptor["digest"].split(":", 1)
+                  assert algorithm == "sha256"
+                  data = read(f"blobs/sha256/{expected}")
+                  assert len(data) == descriptor["size"]
+                  assert hashlib.sha256(data).hexdigest() == expected
+                  return json.loads(data)
+
+              [root] = json.loads(read("index.json"))["manifests"]
+              manifest = blob(root)
+              if "manifests" in manifest:
+                  [platform] = manifest["manifests"]
+                  manifest = blob(platform)
+              else:
+                  platform = root
+              config = blob(manifest["config"])
+              assert (config["os"], config["architecture"]) == ("linux", "amd64")
+              assert config["config"]["Labels"]["org.opencontainers.image.revision"] == source
+              assert json.loads(Path(metadata).read_text())["containerimage.digest"] == root["digest"]
+              for layer in manifest["layers"]:
+                  algorithm, expected = layer["digest"].split(":", 1)
+                  assert algorithm == "sha256"
+                  member = image.getmember(f"blobs/sha256/{expected}")
+                  assert member.size == layer["size"]
+                  with image.extractfile(member) as stream:
+                      assert hashlib.file_digest(stream, "sha256").hexdigest() == expected
+
+          print(f"- Source: `{source}`")
+          print(f"- OCI root: `{root['digest']}`")
+          print(f"- linux/amd64 manifest: `{platform['digest']}`")
+          PY
+          (
+            cd "$out"
+            sha256sum image.oci.tar build-metadata.json > SHA256SUMS
+          )
+          bytes=$(wc -c < "$out/image.oci.tar")
+          printf -- '- OCI archive: %s bytes, SHA-256 `%s`\n' "$bytes" "$(cut -d ' ' -f 1 "$out/SHA256SUMS" | head -n 1)" >> "$GITHUB_STEP_SUMMARY"
+          if (( ARCHIVE_BUDGET > 0 )); then
+            total=$(( bytes + $(wc -c < "$out/build-metadata.json") + $(wc -c < "$out/SHA256SUMS") + 65536 ))
+            (( total <= ARCHIVE_BUDGET )) || { echo 'OCI artifact exceeds the approved upload allowance; nothing uploaded'; exit 1; }
+          else
+            echo '- Archive upload disabled. Downloadable OCI was not retained.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain the approved OCI archive for one day
+        if: env.ARCHIVE_BUDGET != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-oci-${{ env.COMPONENT }}-${{ env.SOURCE }}
+          path: |
+            ${{ runner.temp }}/aegis-oci/image.oci.tar
+            ${{ runner.temp }}/aegis-oci/build-metadata.json
+            ${{ runner.temp }}/aegis-oci/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
