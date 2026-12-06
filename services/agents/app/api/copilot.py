@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from app.api import conversation_store
 from app.api.copilot_grounding import ground_answer, sources_from_context
+from app.core.model_egress import model_egress_disabled
 from app.security.tenant_scope import (
     TenantPrincipal,
     TenantScopeError,
@@ -303,6 +304,9 @@ async def _get_openai_reply(
     from app.llm.contract import safe_chat_completions_request
     from app.llm.factory import chat_completions_url, resolve_api_key, resolve_model_alias
     from app.llm.routing import at_bundled_gateway, is_gateway_alias, resolve_base_url
+
+    if model_egress_disabled():
+        return "Copilot is disabled on this deployment.", "template", CALL_FAILED
 
     model = None
     try:

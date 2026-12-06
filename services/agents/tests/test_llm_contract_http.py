@@ -181,3 +181,34 @@ async def test_safe_chat_completions_request_honours_custom_url(
         )
 
     assert client.post.call_args.args[0] == custom_url
+
+
+@pytest.mark.asyncio
+async def test_deployment_policy_blocks_http_sdk_and_embeddings(monkeypatch):
+    from app.core.model_egress import ModelEgressDisabled
+    from app.llm.contract import safe_ainvoke, safe_astream
+    from app.llm.factory import make_chat_model
+    from app.tools import mitre_full
+
+    monkeypatch.setenv("AISOC_MODEL_EGRESS", "disabled")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-credential")
+    messages = [{"role": "user", "content": "Explain a synthetic test event."}]
+    with patch("httpx.AsyncClient") as http_client, patch("app.llm.factory.ChatOpenAI") as sdk_client:
+        with pytest.raises(ModelEgressDisabled):
+            await safe_chat_completions_request(api_key="synthetic-credential", model="synthetic-model", messages=messages)
+        with pytest.raises(ModelEgressDisabled):
+            make_chat_model("copilot")
+        model = MagicMock()
+        model.ainvoke = AsyncMock()
+        with pytest.raises(ModelEgressDisabled):
+            await safe_ainvoke(model, messages)
+        with pytest.raises(ModelEgressDisabled):
+            await anext(safe_astream(model, messages))
+        with patch.object(mitre_full, "_embedding_client") as embedding_client:
+            await mitre_full.embed_techniques_into_qdrant("https://vector.invalid", "synthetic-credential")
+            assert await mitre_full.semantic_technique_search("synthetic test", "https://vector.invalid", "synthetic-credential") == []
+            embedding_client.assert_not_called()
+        http_client.assert_not_called()
+        sdk_client.assert_not_called()
+        model.ainvoke.assert_not_awaited()
+        model.astream.assert_not_called()

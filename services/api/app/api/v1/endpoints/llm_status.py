@@ -64,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.deps import AuthUser
 from app.core.airgap import is_host_allowed_for_airgap
 from app.core.config import settings
+from app.core.model_egress import model_egress_disabled
 from app.models.llm_credential import TenantLlmCredential
 from app.security.credential_vault import CredentialVaultError, get_vault
 from app.services import llm_health
@@ -211,14 +212,17 @@ def _compute_status(
     # would actually take right now. Mirrors ``_llm_allowed`` in
     # ``services/agents/app/api/explain.py`` semantics so the indicator
     # cannot drift from runtime behaviour.
-    if not key_set:
+    disabled = model_egress_disabled()
+    if disabled or not key_set:
         effective_path = "fallback"
     elif airgap_enabled and not airgap_compliant:
         effective_path = "fallback"
     else:
         effective_path = "live"
 
-    if provider == "none":
+    if disabled:
+        policy_note = "Model requests are disabled on this deployment."
+    elif provider == "none":
         policy_note = (
             "No LLM is configured. The Explain endpoint will return "
             "deterministic OCSF + MITRE summaries and skip natural-language "

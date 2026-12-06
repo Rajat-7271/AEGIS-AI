@@ -25,6 +25,8 @@ from typing import Any
 import httpx
 import structlog
 
+from app.core.model_egress import model_egress_disabled
+
 logger = structlog.get_logger(__name__)
 
 # ─── Constants ────────────────────────────────────────────────────────────────
@@ -394,6 +396,8 @@ async def embed_techniques_into_qdrant(
     Embed ATT&CK technique descriptions into Qdrant for semantic RAG.
     Only embeds techniques that are not already present in the collection.
     """
+    if model_egress_disabled():
+        return
     if not _loaded:
         await load_attck_corpus()
 
@@ -477,6 +481,8 @@ async def semantic_technique_search(
     Perform semantic search over ATT&CK techniques using Qdrant.
     Returns the top_k most relevant techniques.
     """
+    if model_egress_disabled():
+        return []
     try:
         import openai
         from qdrant_client import AsyncQdrantClient

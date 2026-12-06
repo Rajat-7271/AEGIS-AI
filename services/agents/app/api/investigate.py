@@ -26,6 +26,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, WebSocke
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
+from app.core.model_egress import model_egress_disabled
 from app.graph.runner import default_budget
 from app.investigator import InvestigatorOrchestrator, ledger
 from app.orchestrator.router import RouterOrchestrator
@@ -479,6 +480,8 @@ async def launch_investigation(
     if not principal.delegated:
         raise HTTPException(status_code=403, detail="Launch investigations through the case API.")
     body.tenant_id = str(scoped_tenant_or_403(principal, body.tenant_id))
+    if model_egress_disabled():
+        raise HTTPException(status_code=503, detail="Model requests are disabled on this deployment.")
     run_id = str(uuid4())
     _runs[run_id] = {
         "run_id": run_id,
@@ -610,7 +613,8 @@ async def stream_investigation(ws: WebSocket, run_id: str):
 
     persisted_run = False
     explicit_adhoc = bool(ws.query_params.get("case_id") and ws.query_params.get("alert_summary"))
-    if run is None and not (explicit_adhoc and principal.delegated):
+    can_start_adhoc = explicit_adhoc and principal.delegated and not model_egress_disabled()
+    if run is None and not can_start_adhoc:
         run = await _load_persisted_run(run_id, principal)
         if run is None:
             await ws.close(code=1008, reason="run not found")

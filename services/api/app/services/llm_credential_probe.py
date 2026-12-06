@@ -42,6 +42,7 @@ import structlog
 
 from app._vendor.ssrf_guard import SSRFError, validate_outbound_url
 from app.core.airgap import AirgapViolation, enforce_airgap_for_url
+from app.core.model_egress import model_egress_disabled
 from app.services.llm_safety import safe_chat_completions_request
 
 logger = structlog.get_logger(__name__)
@@ -135,6 +136,9 @@ async def probe_credential(
     api_key: str | None,
 ) -> ProbeResult:
     """One minimal completion. Never raises; every failure is a reported state."""
+    if model_egress_disabled():
+        return ProbeResult("refused", "Model requests are disabled on this deployment.")
+
     resolved_base = _base_url_for(provider, base_url)
     if not resolved_base:
         return ProbeResult(

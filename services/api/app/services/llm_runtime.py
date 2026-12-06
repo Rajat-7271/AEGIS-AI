@@ -39,6 +39,8 @@ from typing import Any, Literal
 import httpx
 import structlog
 
+from app.core.model_egress import model_egress_disabled
+
 logger = structlog.get_logger(__name__)
 
 Placement = Literal["gpu", "partial", "cpu", "unknown", "unreachable", "not_local"]
@@ -174,6 +176,9 @@ async def probe() -> RuntimeReport:
     rendered on a setup page and an exception there is a blank panel with no
     explanation.
     """
+    if model_egress_disabled():
+        return RuntimeReport(placement="unreachable", detail="Model requests are disabled on this deployment.", base_url="")
+
     base = ollama_url()
     try:
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_SECONDS) as client:

@@ -57,6 +57,7 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
+from app.core.model_egress import model_egress_disabled
 from app.services.model_aliases import resolve_api_key, resolve_base_url
 
 logger = logging.getLogger("aisoc.semantic_memory")
@@ -200,6 +201,8 @@ async def embed(texts: list[str], *, client: httpx.AsyncClient | None = None) ->
     """
     if not texts:
         return [], DEFAULT_EMBEDDING_MODEL
+    if model_egress_disabled():
+        raise EmbeddingsUnavailable("Model requests are disabled on this deployment.")
     backend = embedding_backend()
     if backend is None:
         raise EmbeddingsUnavailable(

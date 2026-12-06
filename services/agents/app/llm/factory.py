@@ -34,6 +34,7 @@ from typing import Any
 from langchain_openai import ChatOpenAI
 
 from app.core.gateway_cost import INCLUDE_HEADERS_PARAM
+from app.core.model_egress import require_model_egress
 from app.llm.contract import DEFAULT_OPENAI_CHAT_COMPLETIONS_URL
 from app.llm.model_pins import get_pin
 
@@ -189,6 +190,7 @@ def make_chat_model(
     ``drop_params: true`` (``infra/litellm/config.yaml``), so the parameter is
     dropped rather than erroring, and the caller degrades to today's behaviour.
     """
+    require_model_egress()
     override = _llm_override.get()
     model = (override or {}).get("model") or resolve_model_alias(role)
     params: dict[str, Any] = {"model": model, "temperature": temperature}

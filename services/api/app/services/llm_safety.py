@@ -66,6 +66,7 @@ from app._vendor.llm_contract_rules import (
 from app._vendor.llm_contract_rules import (
     validate_messages as validate_messages,
 )
+from app.core.model_egress import require_model_egress
 from app.services import llm_health
 
 # These names are re-exports: callers do
@@ -120,6 +121,7 @@ async def safe_chat_completions_request(
     raises above, before the network call, and is AiSOC refusing to send rather
     than the provider failing to answer.
     """
+    require_model_egress()
     validated = LLMInputContract.validate(messages)
 
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
