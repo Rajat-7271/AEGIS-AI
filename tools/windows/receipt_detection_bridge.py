@@ -8,6 +8,7 @@ from uuid import UUID
 
 from source_epoch_contract import validate_source_identity
 from staging_receiver import OPERATIONAL_EVENTS
+from windows_fusion_delivery import send_fusion_receipt
 from windows_ingest_delivery import send_event
 
 
@@ -32,9 +33,21 @@ def validate_receipt_dsn(dsn: str, database: str) -> None:
         raise ValueError("Expected the dedicated receipt database over verified TLS")
 
 
-def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only: bool = False, genuine_only: bool = False):
+def deliver_one(
+    connection,
+    *,
+    device,
+    binding,
+    endpoint,
+    token,
+    synthetic_only: bool = False,
+    genuine_only: bool = False,
+    fusion_normalizer: str | None = None,
+):
     if synthetic_only and genuine_only:
         raise ValueError("Delivery origin selectors are mutually exclusive")
+    if fusion_normalizer and (not token.isascii() or len(token) < 32 or any(c in token for c in "\r\n")):
+        raise ValueError("Invalid Fusion delivery credential")
     target = urlsplit(endpoint)
     if (
         not (target.scheme == "https" or (target.scheme == "http" and target.hostname == "127.0.0.1"))
@@ -43,7 +56,7 @@ def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only:
         or target.password is not None
         or "?" in endpoint
         or "#" in endpoint
-        or target.path != "/v1/ingest/batch"
+        or target.path != ("/internal/windows-receipts" if fusion_normalizer else "/v1/ingest/batch")
     ):
         raise ValueError("Expected an HTTPS or literal loopback Windows ingest endpoint")
     # Validate the configured device before setting the RLS context.
@@ -96,7 +109,12 @@ def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only:
                 event["created_at"] = created.astimezone(UTC).isoformat()
         except (TypeError, ValueError, OverflowError):
             pass
-        send_event(endpoint=endpoint, token=token, tenant=str(tenant), connector=str(connector), event=event)
+        if fusion_normalizer:
+            send_fusion_receipt(
+                endpoint=endpoint, token=token, tenant=str(tenant), connector=str(connector), event=event, normalizer=fusion_normalizer
+            )
+        else:
+            send_event(endpoint=endpoint, token=token, tenant=str(tenant), connector=str(connector), event=event)
         cursor.execute(
             "UPDATE windows_pilot.security_events_v2 SET delivered_at=now() WHERE device_id=%s AND delivery_id=%s",
             (device, delivery_id),
@@ -114,7 +132,12 @@ def main() -> int:
     origin.add_argument("--synthetic-only", action="store_true", help="Deliver only receipts explicitly marked synthetic")
     origin.add_argument("--genuine-only", action="store_true", help="Deliver only receipts explicitly marked genuine")
     parser.add_argument("--production-database", help="Expected dedicated receipt database. Requires verified TLS and an origin.")
+    parser.add_argument("--fusion-normalizer", help="Path to the receipt-normalize executable for private HTTP Fusion.")
     args = parser.parse_args()
+    if args.fusion_normalizer and not args.production_database:
+        parser.error("--fusion-normalizer requires the dedicated production receipt database")
+    if args.fusion_normalizer and args.limit > 20:
+        parser.error("Private HTTP Fusion delivery is limited to 20 receipts per run")
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
     if args.production_database and not (args.synthetic_only or args.genuine_only):
@@ -146,6 +169,7 @@ def main() -> int:
                 token=token,
                 synthetic_only=args.synthetic_only,
                 genuine_only=args.genuine_only,
+                fusion_normalizer=args.fusion_normalizer,
             ):
                 delivered += 1
     except Exception:

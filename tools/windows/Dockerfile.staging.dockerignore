@@ -8,3 +8,5 @@
 !receipt_detection_bridge.py
 !windows_ingest_delivery.py
 !operational_events.json
+
+!windows_fusion_delivery.py

@@ -1,0 +1,15 @@
+**
+!services/
+!services/ingest/
+!services/ingest/**
+!tools/
+!tools/windows/
+!tools/windows/staging-image-requirements.txt
+!tools/windows/staging_epoch_wsgi.py
+!tools/windows/staging_receiver.py
+!tools/windows/staging_postgres_epoch_receiver.py
+!tools/windows/source_epoch_contract.py
+!tools/windows/receipt_detection_bridge.py
+!tools/windows/windows_ingest_delivery.py
+!tools/windows/windows_fusion_delivery.py
+!tools/windows/operational_events.json

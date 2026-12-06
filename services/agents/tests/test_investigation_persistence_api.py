@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from app.api import investigate as investigate_mod
 from app.api import router as agent_runs_mod
+from app.api import synthetic_canary
 from app.security.tenant_scope import TenantPrincipal, require_console_or_service_auth
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -71,6 +72,7 @@ def setup_api(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, dict[str, An
 
     app = FastAPI()
     app.include_router(investigate_mod.router)
+    app.include_router(synthetic_canary.router)
     app.dependency_overrides[require_console_or_service_auth] = lambda: TenantPrincipal(
         tenant_ids=frozenset({state["tenant_id"]}), subject="persistence-test"
     )
@@ -415,3 +417,71 @@ def test_disabled_model_policy_refuses_new_investigations(setup_api, monkeypatch
         with client.websocket_connect(f"/api/v1/investigations/{RUN_ID}/stream?case_id=synthetic&alert_summary=synthetic"):
             pytest.fail("a disabled deployment accepted an ad-hoc investigation")
     assert exc.value.code == 1008
+
+
+def test_synthetic_canary_report_is_persisted_and_scoped(setup_api, monkeypatch):
+    client, state = setup_api
+    case = uuid.uuid4()
+    token = "synthetic-test-token-not-a-real-secret"
+    headers = {"X-AISOC-Canary-Token": token}
+    monkeypatch.setenv("AISOC_SYNTHETIC_CANARY_TOKEN", token)
+    monkeypatch.setenv("AISOC_SYNTHETIC_CANARY_TENANT_ID", str(TENANT_A))
+    monkeypatch.setenv("AISOC_SYNTHETIC_CANARY_CASE_ID", str(case))
+    consumed = []
+
+    async def attempt(slot, *, on_reserve=None):
+        if slot in consumed:
+            raise HTTPException(503, "Already consumed")
+        consumed.append(slot)
+        if on_reserve:
+            await on_reserve()
+        return "Synthetic finding <script>untrusted</script>"
+
+    async def start_run(**kwargs):
+        assert kwargs["case_id"] == str(case)
+        assert kwargs["raw_alert"] == {"synthetic": True, "evidence_id": "DEMO-3"}
+        run = kwargs["run_id"]
+        state["runs"][(run, TENANT_A)] = {
+            **kwargs,
+            "id": run,
+            "tenant_id": TENANT_A,
+            "status": "running",
+            "started_at": datetime.now(UTC),
+            "completed_at": None,
+            "total_tokens": 0,
+            "total_cost_usd": 0,
+            "iterations": 1,
+            "error": None,
+        }
+        return TENANT_A
+
+    async def record_artifact(run_id, tenant_id, kind, content):
+        state["artifacts"].setdefault((run_id, tenant_id), []).append({"kind": kind, "content": content})
+        return uuid.uuid4()
+
+    async def complete_run(run_id, tenant_id, status, **_kwargs):
+        state["runs"][(run_id, tenant_id)]["status"] = status
+
+    monkeypatch.setattr(synthetic_canary, "_attempt", attempt)
+    monkeypatch.setattr(synthetic_canary.ledger, "start_run", start_run)
+    monkeypatch.setattr(synthetic_canary.ledger, "record_artifact", record_artifact)
+    monkeypatch.setattr(synthetic_canary.ledger, "complete_run", complete_run)
+    root = "/api/v1/internal/synthetic-canary"
+    assert client.post(f"{root}/investigation").status_code == 404
+    state["tenant_id"] = TENANT_B
+    assert client.post(f"{root}/investigation", headers=headers).status_code == 404
+    assert not consumed
+    state["tenant_id"] = TENANT_A
+    assert client.post(f"{root}/copilot/json", headers=headers).json()["text"].startswith("Synthetic")
+    assert "application/x-ndjson" in client.post(f"{root}/copilot/ndjson", headers=headers).headers["content-type"]
+    response = client.post(f"{root}/investigation", headers=headers)
+    assert response.status_code == 200
+    report = f"/api/v1/investigations/{response.json()['run_id']}/report"
+    assert "DEMO-3" in client.get(f"{report}.md").text
+    html = client.get(f"{report}.html").text
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert client.post(f"{root}/investigation", headers=headers).status_code == 503
+    assert len(state["runs"]) == 1
+    state["tenant_id"] = TENANT_B
+    assert client.get(f"{report}.md", headers={"X-Tenant-ID": str(TENANT_A)}).status_code == 404
+    assert len(consumed) == 3

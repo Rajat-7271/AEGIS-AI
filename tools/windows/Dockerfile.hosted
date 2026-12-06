@@ -1,0 +1,17 @@
+FROM golang:1.26-alpine AS normalizer
+WORKDIR /src
+COPY services/ingest/go.mod services/ingest/go.sum ./
+RUN go mod download
+COPY services/ingest/ ./
+RUN CGO_ENABLED=0 go build -trimpath -o /receipt-normalize ./cmd/receipt-normalize
+
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+WORKDIR /app/tools/windows
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY tools/windows/staging-image-requirements.txt ./
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r staging-image-requirements.txt
+COPY --from=normalizer /receipt-normalize /usr/local/bin/receipt-normalize
+COPY tools/windows/staging_epoch_wsgi.py tools/windows/staging_receiver.py tools/windows/staging_postgres_epoch_receiver.py tools/windows/source_epoch_contract.py ./
+COPY tools/windows/receipt_detection_bridge.py tools/windows/windows_ingest_delivery.py tools/windows/windows_fusion_delivery.py tools/windows/operational_events.json ./
+USER 10001
+CMD ["gunicorn", "staging_epoch_wsgi:application", "--bind", "0.0.0.0:10000", "--workers", "1", "--threads", "4", "--timeout", "30"]

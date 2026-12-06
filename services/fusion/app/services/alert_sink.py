@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -281,9 +282,10 @@ def _insert_args(fused: FusedAlert) -> tuple[Any, ...]:
 class AlertSink:
     """asyncpg-backed writer from the fusion pipeline into the alert store."""
 
-    def __init__(self, database_url: str, pool_size: int = 2) -> None:
+    def __init__(self, database_url: str, pool_size: int = 2, *, tenant_scope: str | None = None) -> None:
         self._dsn = _asyncpg_dsn(database_url)
         self._pool_size = pool_size
+        self._tenant_scope = tenant_scope
         self._pool: asyncpg.Pool | None = None
         self._connect_failed_logged = False
 
@@ -317,6 +319,8 @@ class AlertSink:
         """
         canonical_id = str(fused.id)
         alert = fused.alert
+        if self._tenant_scope is not None and str(alert.tenant_id) != self._tenant_scope:
+            return PersistResult(PersistOutcome.FAILED, None)
         if fused.fusion_decision == FusionDecision.DUPLICATE:
             # Fusion has already decided: there is no row to write, and a
             # database outage cannot change that verdict. The folded-away
@@ -341,11 +345,14 @@ class AlertSink:
 
         try:
             async with pool.acquire() as conn:
-                row = await conn.fetchrow(_INSERT_SQL, *_insert_args(fused))
-                if row is None:
-                    logger.debug("alert_sink.dedup_skip", fingerprint=alert.fingerprint())
-                    await self._record_deduplicated_event(conn, alert)
-                    return PersistResult(PersistOutcome.DUPLICATE, canonical_id)
+                async with conn.transaction() if self._tenant_scope is not None else nullcontext():
+                    if self._tenant_scope is not None:
+                        await conn.execute("SELECT set_config('app.current_tenant_id', $1, true)", self._tenant_scope)
+                    row = await conn.fetchrow(_INSERT_SQL, *_insert_args(fused))
+                    if row is None:
+                        logger.debug("alert_sink.dedup_skip", fingerprint=alert.fingerprint())
+                        await self._record_deduplicated_event(conn, alert)
+                        return PersistResult(PersistOutcome.DUPLICATE, canonical_id)
             await self._link_source_finding(pool, alert, alert_id=row["id"])
             return PersistResult(PersistOutcome.INSERTED, str(row["id"]))
         except asyncpg.ForeignKeyViolationError:

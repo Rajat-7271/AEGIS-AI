@@ -118,3 +118,14 @@ def test_production_read_scope_and_verified_database(wsgi_request, monkeypatch):
     monkeypatch.delenv("AEGIS_WINDOWS_RECEIPT_ORIGIN")
     assert wsgi_request() == (503, {"error": "not_configured"})
     connect.assert_not_called()
+
+
+def test_optional_drain_requires_a_distinct_credential(wsgi_request, monkeypatch):
+    route = "/internal/windows-receipts/drain"
+    assert wsgi_request(PATH_INFO=route)[0] == 404
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_PROFILE", "production")
+    monkeypatch.setenv("AEGIS_WINDOWS_FUSION_NORMALIZER", "unused")
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", "synthetic-" + "a" * 32)
+    assert wsgi_request(PATH_INFO=route)[0] == 503
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", "synthetic-" + "b" * 32)
+    assert wsgi_request(PATH_INFO=route)[0] == 401

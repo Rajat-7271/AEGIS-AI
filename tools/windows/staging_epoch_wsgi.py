@@ -11,8 +11,9 @@ import os
 import threading
 import time
 from collections import deque
+from hmac import compare_digest
 
-from receipt_detection_bridge import configured_binding, validate_receipt_dsn
+from receipt_detection_bridge import configured_binding, deliver_one, validate_receipt_dsn
 from source_epoch_contract import SourceIdentityError
 from staging_postgres_epoch_receiver import accept_epoch_batch_postgres
 from staging_receiver import MAX_REQUEST_BYTES, InvalidBatch, authorize
@@ -41,10 +42,52 @@ def valid_token(token: str) -> bool:
     return len(token) >= 32 and token.isascii() and not any(c in token for c in "\r\n")
 
 
+def _drain_one(environ, start_response):
+    """One request claims at most one committed receipt through the delivery role."""
+    normalizer = os.environ.get("AEGIS_WINDOWS_FUSION_NORMALIZER")
+    if os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE") != "production" or not normalizer:
+        return _reply(start_response, "404 Not Found", {"error": "not_found"})
+    drain_token = os.environ.get("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", "")
+    if not valid_token(drain_token) or drain_token in {
+        os.environ.get("AEGIS_WINDOWS_STAGING_TOKEN"),
+        os.environ.get("AEGIS_WINDOWS_STAGING_READ_TOKEN"),
+        os.environ.get("AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN"),
+    }:
+        return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+    auth = environ.get("HTTP_AUTHORIZATION", "")
+    if not compare_digest(auth.encode(), f"Bearer {drain_token}".encode()):
+        return _reply(start_response, "401 Unauthorized", {"error": "unauthorized"})
+    try:
+        import psycopg
+
+        dsn = os.environ["AEGIS_WINDOWS_RECEIPT_DELIVERY_DATABASE_URL"]
+        origin = os.environ["AEGIS_WINDOWS_RECEIPT_ORIGIN"]
+        binding = configured_binding()
+        if binding is None or origin not in {"synthetic", "genuine"}:
+            raise ValueError("Incomplete delivery binding")
+        validate_receipt_dsn(dsn, "aegis_windows_receipts")
+        with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
+            delivered = deliver_one(
+                conn,
+                device=os.environ["AEGIS_WINDOWS_DEVICE_ID"],
+                binding=binding,
+                endpoint=os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_URL"],
+                token=os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN"],
+                synthetic_only=origin == "synthetic",
+                genuine_only=origin == "genuine",
+                fusion_normalizer=normalizer,
+            )
+    except Exception:
+        return _reply(start_response, "503 Service Unavailable", {"error": "delivery_unavailable"})
+    return _reply(start_response, "200 OK", {"acknowledged": int(delivered)})
+
+
 def application(environ, start_response):
     """Fail closed: authentication precedes any database access."""
     method = environ.get("REQUEST_METHOD")
     route = environ.get("PATH_INFO")
+    if method == "POST" and route == "/internal/windows-receipts/drain":
+        return _drain_one(environ, start_response)
     is_readiness = method == "GET" and route == "/v2/health/ready"
     is_status = method == "GET" and route == "/v2/windows-security/status"
     if not is_readiness and not is_status and (method != "POST" or route != "/v2/windows-security/events"):
@@ -83,12 +126,7 @@ def application(environ, start_response):
         status_dsn = os.environ.get("AEGIS_WINDOWS_RECEIPT_STATUS_DATABASE_URL", "")
         origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
         try:
-            if (
-                not read_token
-                or not status_dsn
-                or origin not in {"synthetic", "genuine"}
-                or not configured_binding()
-            ):
+            if not read_token or not status_dsn or origin not in {"synthetic", "genuine"} or not configured_binding():
                 raise ValueError("Incomplete production receipt configuration")
             validate_receipt_dsn(dsn, "aegis_windows_receipts")
             validate_receipt_dsn(status_dsn, "aegis_windows_receipts")

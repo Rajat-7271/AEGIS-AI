@@ -179,7 +179,7 @@ async def start_run(
         return None
 
     try:
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
             tenant_id = await _resolve_tenant_id(conn, tenant_ref)
             if tenant_id is None:
                 # Loud, not debug (issue #601): the Investigation Ledger is a
@@ -425,7 +425,7 @@ async def record_artifact(
     size = len(content.encode("utf-8"))
 
     try:
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
             await _set_rls_context(conn, tenant_id)
             await conn.execute(
                 """
@@ -486,7 +486,7 @@ async def complete_run(
         return
 
     try:
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
             await _set_rls_context(conn, tenant_id)
             await conn.execute(
                 """
@@ -501,7 +501,7 @@ async def complete_run(
                        estimated_call_count = $9,
                        unpriced_call_count = $10,
                        completed_at = now()
-                 WHERE id = $1
+                 WHERE id = $1 AND tenant_id = $11
                 """,
                 run_id,
                 status,
@@ -513,6 +513,7 @@ async def complete_run(
                 estimated_cost_usd,
                 estimated_call_count,
                 unpriced_call_count,
+                tenant_id,
             )
             logger.info(
                 "ledger.run_completed",

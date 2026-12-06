@@ -21,6 +21,7 @@ from app.api.playbooks import verifications_router as playbook_verifications_rou
 from app.api.playbooks import waits_router as playbook_waits_router
 from app.api.replay_router import router as replay_router
 from app.api.router import router
+from app.api.synthetic_canary import router as synthetic_canary_router
 from app.api.triage import router as triage_router
 from app.core.model_egress import model_egress_disabled
 from app.core.telemetry import instrument_app
@@ -305,6 +306,7 @@ app.include_router(playbook_verifications_router)  # prefix: /api/v1/playbook-ve
 app.include_router(contextual_router)  # prefix: /api/v1/contextual
 app.include_router(hunts_router)  # prefix: /api/v1/hunts
 app.include_router(hunt_search_router)  # prefix: /api/v1/hunt  (search + saved)
+app.include_router(synthetic_canary_router)
 app.include_router(copilot_router)  # prefix: /api/v1/copilot
 app.include_router(explain_router)  # prefix: /api/v1  (POST /explain — NDJSON stream)
 # Gap-closure Phase 1.4: POST /api/v1/replay/run. The runner shipped in 1.2
