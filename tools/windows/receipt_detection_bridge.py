@@ -18,7 +18,23 @@ def configured_binding() -> tuple[UUID, UUID] | None:
     return UUID(os.environ.get("AEGIS_WINDOWS_STAGING_TENANT_ID", "")), UUID(connector)
 
 
-def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only: bool = False):
+def validate_receipt_dsn(dsn: str, database: str) -> None:
+    from psycopg.conninfo import conninfo_to_dict
+
+    settings = conninfo_to_dict(dsn)
+    if (
+        settings.get("dbname") != database
+        or settings.get("sslmode") != "verify-full"
+        or not settings.get("host")
+        or "," in settings["host"]
+        or not settings.get("user")
+    ):
+        raise ValueError("Expected the dedicated receipt database over verified TLS")
+
+
+def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only: bool = False, genuine_only: bool = False):
+    if synthetic_only and genuine_only:
+        raise ValueError("Delivery origin selectors are mutually exclusive")
     target = urlsplit(endpoint)
     if (
         not (target.scheme == "https" or (target.scheme == "http" and target.hostname == "127.0.0.1"))
@@ -36,15 +52,20 @@ def deliver_one(connection, *, device, binding, endpoint, token, synthetic_only:
         raise RuntimeError("Delivery requires an idle database connection")
     tenant, connector = binding
     with connection.transaction(), connection.cursor() as cursor:
-        cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
+        cursor.execute(
+            "SELECT set_config('app.windows_device_id', %s, true), "
+            "set_config('app.windows_delivery_tenant', %s, true), "
+            "set_config('app.windows_delivery_connector', %s, true)",
+            (device, str(tenant), str(connector)),
+        )
         cursor.execute(
             "SELECT delivery_id, channel, event_id, event_json->'System', received_at, synthetic "
             "FROM windows_pilot.security_events_v2 "
             "WHERE device_id=%s AND delivery_tenant=%s AND delivery_connector=%s "
             "AND delivery_id IS NOT NULL AND delivered_at IS NULL "
-            "AND (NOT %s OR synthetic IS TRUE) "
+            "AND (NOT %s OR synthetic IS TRUE) AND (NOT %s OR synthetic IS FALSE) "
             "ORDER BY received_at, delivery_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-            (device, tenant, connector, synthetic_only),
+            (device, tenant, connector, synthetic_only, genuine_only),
         )
         row = cursor.fetchone()
         if row is None:
@@ -89,10 +110,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deliver-receipts", action="store_true", required=True)
     parser.add_argument("--limit", type=int, default=1)
-    parser.add_argument("--synthetic-only", action="store_true", help="Deliver only receipts explicitly marked synthetic")
+    origin = parser.add_mutually_exclusive_group()
+    origin.add_argument("--synthetic-only", action="store_true", help="Deliver only receipts explicitly marked synthetic")
+    origin.add_argument("--genuine-only", action="store_true", help="Deliver only receipts explicitly marked genuine")
+    parser.add_argument("--production-database", help="Expected dedicated receipt database. Requires verified TLS and an origin.")
     args = parser.parse_args()
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
+    if args.production_database and not (args.synthetic_only or args.genuine_only):
+        parser.error("--production-database requires an explicit receipt origin")
     delivered = 0
     try:
         import psycopg
@@ -103,14 +129,23 @@ def main() -> int:
         device = os.environ["AEGIS_WINDOWS_DEVICE_ID"]
         endpoint = os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_URL"]
         token = os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN"]
+        dsn = os.environ["AEGIS_WINDOWS_STAGING_DATABASE_URL"]
+        if args.production_database:
+            validate_receipt_dsn(dsn, args.production_database)
         with psycopg.connect(
-            os.environ["AEGIS_WINDOWS_STAGING_DATABASE_URL"],
+            dsn,
             autocommit=True,
             connect_timeout=5,
             prepare_threshold=None,
         ) as connection:
             while delivered < args.limit and deliver_one(
-                connection, device=device, binding=binding, endpoint=endpoint, token=token, synthetic_only=args.synthetic_only
+                connection,
+                device=device,
+                binding=binding,
+                endpoint=endpoint,
+                token=token,
+                synthetic_only=args.synthetic_only,
+                genuine_only=args.genuine_only,
             ):
                 delivered += 1
     except Exception:

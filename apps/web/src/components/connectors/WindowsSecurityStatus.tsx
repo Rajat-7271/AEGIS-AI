@@ -38,14 +38,15 @@ export function WindowsSecurityStatus() {
   return (
     <section aria-label="Windows event receipts" className="rounded-lg border border-border p-4 space-y-2">
       <h2 className="font-semibold">Windows event receipts</h2>
-      {process.env.NEXT_PUBLIC_AISOC_STAGING_NO_LAKE === '1' && (
+      {(process.env.NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE === '1' ||
+        process.env.NEXT_PUBLIC_AISOC_STAGING_NO_LAKE === '1') && (
         <p className="text-sm text-muted-foreground">
-          The event lake is disabled for this pilot. Counts show stored receipts. Search and the normalized event archive are unavailable.
+          The event lake is disabled. Counts show stored receipts. Search and the normalized event archive are unavailable.
         </p>
       )}
       {error ? <p role="status">Receipt status unavailable. Event volume is unknown.</p>
         : isLoading || !tenantId ? <p>Loading receipt status…</p>
-        : !data?.configured ? <p>Staging collection is not configured for this tenant.</p>
+        : !data?.configured ? <p>Windows receipt collection is not configured for this tenant.</p>
         : <>
           <p>{data.events_received} metadata records durably received; {data.source_epochs} source epochs.</p>
           <p>Last receipt: {data.last_received_at ? new Date(data.last_received_at).toLocaleString() : 'No events received'}</p>
@@ -71,8 +72,8 @@ export function WindowsSecurityStatus() {
           )}
           <p className="text-sm text-muted-foreground">
             {data.detection_pipeline === 'queue_enabled'
-              ? 'New receipts are queued for ingest. System and Application failures are operational telemetry.'
-              : 'Isolated staging receipts. Detection delivery is disabled.'}
+              ? 'New receipts queue for ingest and are processed when the delivery runner is online. System and Application failures are operational telemetry.'
+              : 'Detection delivery is disabled for these receipts.'}
           </p>
         </>}
     </section>

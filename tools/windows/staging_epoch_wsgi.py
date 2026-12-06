@@ -1,7 +1,6 @@
-"""Dedicated staging-only v2 WSGI application behind a trusted HTTPS gateway.
+"""Dedicated v2 receipt service behind a trusted HTTPS gateway.
 
-Not wired to the production API. Use a separate staging PostgreSQL database
-and a hosting provider that terminates HTTPS before forwarding to WSGI.
+Production mode requires a dedicated PostgreSQL database and a separate status identity.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ import threading
 import time
 from collections import deque
 
-from receipt_detection_bridge import configured_binding
+from receipt_detection_bridge import configured_binding, validate_receipt_dsn
 from source_epoch_contract import SourceIdentityError
 from staging_postgres_epoch_receiver import accept_epoch_batch_postgres
 from staging_receiver import MAX_REQUEST_BYTES, InvalidBatch, authorize
@@ -63,6 +62,7 @@ def application(environ, start_response):
     dsn = os.environ.get("AEGIS_WINDOWS_STAGING_DATABASE_URL", "")
     if not valid_token(token) or not device or not dsn:
         return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+    production = os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE") == "production"
     auth = environ.get("HTTP_AUTHORIZATION", "")
     try:
         if not auth.startswith("Bearer "):
@@ -79,6 +79,23 @@ def application(environ, start_response):
         if len(_request_times) >= 60:
             return _reply(start_response, "429 Too Many Requests", {"error": "rate_limited"})
         _request_times.append(now)
+    if production:
+        status_dsn = os.environ.get("AEGIS_WINDOWS_RECEIPT_STATUS_DATABASE_URL", "")
+        origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
+        try:
+            if (
+                not read_token
+                or not status_dsn
+                or origin not in {"synthetic", "genuine"}
+                or not configured_binding()
+            ):
+                raise ValueError("Incomplete production receipt configuration")
+            validate_receipt_dsn(dsn, "aegis_windows_receipts")
+            validate_receipt_dsn(status_dsn, "aegis_windows_receipts")
+        except Exception:
+            return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+        if is_status:
+            dsn = status_dsn
     if is_status:
         try:
             import psycopg
@@ -86,6 +103,15 @@ def application(environ, start_response):
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
                 with conn.transaction(), conn.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    if production:
+                        cursor.execute(
+                            "SELECT pg_has_role(current_user, 'aegis_windows_receipt_status', 'USAGE') "
+                            "AND NOT has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'INSERT') "
+                            "AND NOT has_column_privilege(current_user, 'windows_pilot.security_events_v2', 'delivered_at', 'UPDATE') "
+                            "AND NOT (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname=current_user"
+                        )
+                        if cursor.fetchone()[0] is not True:
+                            return _reply(start_response, "503 Service Unavailable", {"error": "storage_unavailable"})
                     cursor.execute("SELECT set_config('app.windows_device_id', %s, true)", (device,))
                     breakdown = environ.get("HTTP_X_AEGIS_RECEIPT_BREAKDOWN")
                     all_channels = breakdown == "1" and environ.get("HTTP_X_AEGIS_RECEIPT_CHANNELS") == "1"
@@ -144,14 +170,15 @@ def application(environ, start_response):
                     cursor.execute(
                         "SELECT has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'SELECT') "
                         "AND has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'INSERT') "
-                        "AND has_column_privilege(current_user, 'windows_pilot.security_events_v2', 'delivered_at', 'UPDATE') "
+                        "AND has_column_privilege(current_user, 'windows_pilot.security_events_v2', 'delivered_at', 'UPDATE') = %s "
                         "AND pg_has_role(current_user, 'windows_security_receiver', 'USAGE') "
                         "AND NOT r.rolsuper AND NOT r.rolbypassrls "
                         "AND c.relrowsecurity AND c.relowner <> r.oid "
                         "AND NOT pg_has_role(current_user, c.relowner, 'USAGE') "
                         "FROM pg_roles r CROSS JOIN pg_class c "
                         "WHERE r.rolname=current_user "
-                        "AND c.oid='windows_pilot.security_events_v2'::regclass"
+                        "AND c.oid='windows_pilot.security_events_v2'::regclass",
+                        (not production,),
                     )
                     ready = cursor.fetchone()[0] is True
             if not ready:

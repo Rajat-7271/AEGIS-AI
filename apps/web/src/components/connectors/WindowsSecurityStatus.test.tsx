@@ -86,7 +86,7 @@ it('labels a successful logon from the receipt breakdown', async () => {
   });
   mount();
   expect(await screen.findByRole('row', { name: /4624 Successful logon 3/ })).toBeInTheDocument();
-  expect(screen.getByText(/New receipts are queued for ingest/)).toBeInTheDocument();
+  expect(screen.getByText(/processed when the delivery runner is online/)).toBeInTheDocument();
 });
 
 it('shows System and Application receipt counts with provider-specific descriptions', async () => {
@@ -102,12 +102,12 @@ it('shows System and Application receipt counts with provider-specific descripti
   expect(screen.getByRole('row', { name: /Application 1002 Application stopped responding Application Hang 5/ })).toBeInTheDocument();
 });
 
-it('distinguishes pilot receipt totals from the unavailable event lake', async () => {
-  vi.stubEnv('NEXT_PUBLIC_AISOC_STAGING_NO_LAKE', '1');
+it.each(['NEXT_PUBLIC_AISOC_STAGING_NO_LAKE', 'NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE'])('distinguishes pilot receipt totals from the unavailable event lake', async (flag) => {
+  vi.stubEnv(flag, '1');
   try {
     vi.mocked(apiRequest).mockResolvedValue({ configured: true, events_received: 4, source_epochs: 1 });
     mount();
-    expect(screen.getByText(/The event lake is disabled for this pilot/)).toBeInTheDocument();
+    expect(screen.getByText(/The event lake is disabled/)).toBeInTheDocument();
     expect(await screen.findByText(/4 metadata records durably received/)).toBeInTheDocument();
   } finally {
     vi.unstubAllEnvs();

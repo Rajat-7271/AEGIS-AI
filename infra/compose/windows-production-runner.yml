@@ -1,0 +1,130 @@
+# Run by explicit operator command for a bounded window. Never mix with laptop Compose.
+name: aegis-windows-production-runner
+
+x-drain: &drain
+  image: ${WINDOWS_RUNNER_DELIVERY_IMAGE:?set reviewed receipt delivery digest}
+  pull_policy: never
+  network_mode: service:ingest
+  depends_on:
+    ingest:
+      condition: service_healthy
+  env_file: ${WINDOWS_RUNNER_DELIVERY_ENV_FILE:?set private delivery env file}
+  environment:
+    AEGIS_WINDOWS_RECEIPT_INGEST_URL: http://127.0.0.1:8080/v1/ingest/batch
+    PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+  mem_limit: 128m
+  cpus: 0.25
+
+services:
+  kafka:
+    profiles: [window]
+    image: ${WINDOWS_RUNNER_KAFKA_IMAGE:?set reviewed Redpanda digest}
+    pull_policy: never
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://kafka:9092
+    networks: [spine]
+    volumes:
+      - broker:/var/lib/redpanda/data
+    mem_limit: 900m
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, rpk, cluster, health, --exit-when-healthy]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  redis:
+    profiles: [window]
+    image: ${WINDOWS_RUNNER_REDIS_IMAGE:?set reviewed Redis digest}
+    pull_policy: never
+    command: [redis-server, --maxmemory, 48mb, --maxmemory-policy, noeviction]
+    networks: [spine]
+    mem_limit: 96m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+
+  ingest:
+    profiles: [window]
+    image: ${WINDOWS_RUNNER_INGEST_IMAGE:?set reviewed ingest digest}
+    pull_policy: never
+    env_file: ${WINDOWS_RUNNER_INGEST_ENV_FILE:?set private ingest env file}
+    networks: [spine, egress]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENV: production
+      HTTP_PORT: "8080"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      AISOC_ALLOW_CLEARTEXT_KAFKA: "1"
+      AISOC_ALLOW_CLEARTEXT_DB: "0"
+      KAFKA_TOPIC: aisoc.raw_events
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+      REDIS_URL: redis://redis:6379/1
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/readyz]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  fusion:
+    profiles: [window]
+    image: ${WINDOWS_RUNNER_FUSION_IMAGE:?set reviewed Fusion digest}
+    pull_policy: never
+    env_file: ${WINDOWS_RUNNER_FUSION_ENV_FILE:?set private Fusion env file}
+    networks: [spine, egress]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_SECURITY_PROTOCOL: PLAINTEXT
+      AISOC_ALLOW_CLEARTEXT_KAFKA: "1"
+      KAFKA_TOPIC_RAW_EVENTS: aisoc.raw_events
+      KAFKA_CONSUMER_GROUP: aegis-windows-production
+      REDIS_URL: redis://redis:6379/3
+      AISOC_ALERT_SINK_ENABLED: "true"
+      AISOC_LAKE_WRITER_ENABLED: "false"
+      AISOC_DETECTION_ENGINE_ENABLED: "true"
+      AISOC_UEBA_FUSION_ENABLED: "false"
+      AISOC_FUSE_ENRICHMENT: "false"
+      PGSSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+    mem_limit: 512m
+    cpus: 0.75
+
+  drain-synthetic:
+    <<: *drain
+    profiles: [synthetic-smoke]
+    command: [python, /app/tools/windows/receipt_detection_bridge.py, --deliver-receipts, --production-database, aegis_windows_receipts, --synthetic-only, --limit, "20"]
+
+  drain-genuine:
+    <<: *drain
+    profiles: [approved-genuine]
+    command: [python, /app/tools/windows/receipt_detection_bridge.py, --deliver-receipts, --production-database, aegis_windows_receipts, --genuine-only, --limit, "20"]
+
+networks:
+  spine:
+    internal: true
+  egress:
+
+volumes:
+  broker:

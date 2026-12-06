@@ -81,3 +81,34 @@ def test_split_read_credential_cannot_upload(wsgi_request, monkeypatch):
 def test_equal_read_and_upload_credentials_fail_closed(wsgi_request, monkeypatch):
     monkeypatch.setenv("AEGIS_WINDOWS_STAGING_READ_TOKEN", "synthetic-" + "a" * 32)
     assert wsgi_request() == (503, {"error": "not_configured"})
+
+def test_production_read_scope_and_verified_database(wsgi_request, monkeypatch):
+    from unittest.mock import Mock
+
+    import psycopg
+
+    dsn = "host=receipts.example dbname=aegis_windows_receipts sslmode=verify-full"
+    read_token = "synthetic-" + "b" * 32
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_PROFILE", "production")
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_READ_TOKEN", read_token)
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "synthetic")
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_CONNECTOR_ID", "00000000-0000-4000-8000-000000000001")
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_TENANT_ID", "00000000-0000-4000-8000-000000000002")
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_DATABASE_URL", f"{dsn} user=writer")
+    status = {"REQUEST_METHOD": "GET", "PATH_INFO": "/v2/windows-security/status"}
+    connect = Mock(side_effect=RuntimeError)
+    monkeypatch.setattr(psycopg, "connect", connect)
+
+    assert wsgi_request(**status)[0] == 401
+    assert wsgi_request(**status, HTTP_AUTHORIZATION=f"Bearer {read_token}")[0] == 503
+    connect.assert_not_called()
+
+    read_dsn = f"{dsn} user=reader"
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_STATUS_DATABASE_URL", read_dsn)
+    assert wsgi_request(**status, HTTP_AUTHORIZATION=f"Bearer {read_token}")[0] == 503
+    assert connect.call_args.args == (read_dsn,)
+
+    connect.reset_mock()
+    monkeypatch.delenv("AEGIS_WINDOWS_RECEIPT_ORIGIN")
+    assert wsgi_request() == (503, {"error": "not_configured"})
+    connect.assert_not_called()

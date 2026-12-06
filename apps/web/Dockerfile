@@ -51,6 +51,8 @@ ENV REALTIME_URL=${REALTIME_URL}
 # Defaults are empty so dev/local builds fall back to same-origin requests
 # (apps/web/src/lib/api.ts checks for empty string and uses window.location).
 # In Fly the values come from infra/fly/web/fly.toml's [build.args].
+ARG NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE=""
+ENV NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE=${NEXT_PUBLIC_AISOC_WINDOWS_NO_LAKE}
 ARG NEXT_PUBLIC_API_URL=""
 ARG NEXT_PUBLIC_WS_URL=""
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
