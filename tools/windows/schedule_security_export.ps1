@@ -14,7 +14,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Install -and $Remove) { throw 'Choose -Install or -Remove, not both.' }
 if ($Send -and -not $Install) { throw '-Send requires explicit -Install.' }
-if ($DirectApi -and -not ($Install -and $Send)) { throw '-DirectApi requires explicit -Install -Send.' }
+if ($DirectApi) { throw 'Legacy Windows direct API intake is retired. No task was changed.' }
 $exporter = Join-Path $PSScriptRoot 'run_security_pipeline.ps1'
 if (-not (Test-Path -LiteralPath $exporter)) { throw 'Missing local exporter script.' }
 if ($Remove) {
@@ -29,17 +29,17 @@ if ($Remove) {
 }
 if (-not $Install) {
     Write-Output "Preview only. Use -Install to schedule local export every $IntervalMinutes minute(s)."
-    Write-Output 'Default is offline only. -Install -Send -DirectApi opts in to hosted HTTPS delivery.'
+    Write-Output 'Default is offline only. -Install -Send opts in to the separate Go ingest service.'
     return
 }
 # Read Security channel using the permissions of the current user.
 # Task is created only for that user; no SYSTEM account or stored password.
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 $escaped = $exporter.Replace("'", "''")
-$command = "& '$escaped'" + $(if ($Send) { " -Send" } else { "" }) + $(if ($DirectApi) { " -DirectApi" } else { "" })
+$command = "& '$escaped'" + $(if ($Send) { " -Send" } else { "" })
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command " + '"' + $command + '"')
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Write-Output "Installed Windows Security pipeline task $TaskName every $IntervalMinutes minute(s)."
-if ($Send) { Write-Output "HTTPS delivery enabled in task arguments. Direct API: $([bool]$DirectApi). Ensure the task account has scoped ingest environment variables configured." } else { Write-Output "No cloud transmission configured." }
+if ($Send) { Write-Output "HTTPS delivery enabled in task arguments. Ensure the task account has scoped ingest environment variables configured." } else { Write-Output "No cloud transmission configured." }

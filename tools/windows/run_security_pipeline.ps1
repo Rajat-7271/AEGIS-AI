@@ -10,6 +10,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($DirectApi -or ($Send -and ($env:AEGIS_WINDOWS_DIRECT_API -eq '1' -or [Environment]::GetEnvironmentVariable('AEGIS_WINDOWS_DIRECT_API', 'User') -eq '1'))) {
+    throw 'Legacy Windows direct API intake is retired. The exporter was not started.'
+}
 $exporter = Join-Path $PSScriptRoot 'export-security-events.ps1'
 $shipper = Join-Path $PSScriptRoot 'ship_security_events.py'
 & $exporter
@@ -18,7 +21,7 @@ $arguments = @($shipper, '--limit', [string]$Limit)
 if ($Send) {
     # Scheduled tasks do not reliably inherit interactive PowerShell variables.
     # Load ingest settings and optional signing secret from this Windows user's environment.
-    foreach ($key in @('AEGIS_WINDOWS_INGEST_URL', 'AEGIS_WINDOWS_TENANT_ID', 'AEGIS_WINDOWS_CONNECTOR_ID', 'AEGIS_WINDOWS_INGEST_TOKEN', 'AEGIS_WINDOWS_INGEST_HMAC_SECRET', 'AEGIS_WINDOWS_DIRECT_API')) {
+    foreach ($key in @('AEGIS_WINDOWS_INGEST_URL', 'AEGIS_WINDOWS_TENANT_ID', 'AEGIS_WINDOWS_CONNECTOR_ID', 'AEGIS_WINDOWS_INGEST_TOKEN', 'AEGIS_WINDOWS_INGEST_HMAC_SECRET')) {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key, 'Process'))) {
             $stored = [Environment]::GetEnvironmentVariable($key, 'User')
             if (-not [string]::IsNullOrWhiteSpace($stored)) {
@@ -36,7 +39,6 @@ if ($Send) {
         throw 'Live sending requires URL, tenant, connector, and AEGIS_WINDOWS_INGEST_TOKEN.'
     }
     $arguments += @('--send', '--url', $Url, '--tenant', $Tenant, '--connector', $Connector)
-    if ($DirectApi -or $env:AEGIS_WINDOWS_DIRECT_API -eq '1') { $arguments += '--direct-api' }
 }
 & $python @arguments
 if ($LASTEXITCODE -ne 0) { throw "Windows shipper exited with code $LASTEXITCODE" }

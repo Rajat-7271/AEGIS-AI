@@ -46,6 +46,7 @@ function safeBase(url: string): string {
 
 export const API_BASE = safeBase(process.env.NEXT_PUBLIC_API_URL || "");
 const AGENTS_BASE = safeBase(process.env.NEXT_PUBLIC_AGENTS_URL || "");
+const COPILOT_BASE = AGENTS_BASE || API_BASE;
 const ACTIONS_BASE = safeBase(process.env.NEXT_PUBLIC_ACTIONS_URL || "");
 const FUSION_BASE = safeBase(process.env.NEXT_PUBLIC_FUSION_URL || "");
 const THREATINTEL_BASE = safeBase(process.env.NEXT_PUBLIC_THREATINTEL_URL || "");
@@ -250,6 +251,26 @@ function handleUnauthorized(path: string): void {
   }
 }
 
+// A downstream Agents 401 may mean its console signing configuration differs
+// from the Core API. Only Core can confirm that the console session is dead.
+async function checkAgentsUnauthorized(path: string, headers: Record<string, string>): Promise<void> {
+  if (typeof window === "undefined") return;
+  const authorization = headers.Authorization ?? headers.authorization;
+  if (!authorization) return;
+  try {
+    const response = await fetch(`${API_BASE}/api/v1/auth/me`, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (response.status === 401 && `Bearer ${window.localStorage.getItem(AUTH_TOKEN_KEY)}` === authorization) {
+      handleUnauthorized(path);
+    }
+  } catch {
+    // An unavailable Core API cannot establish that this session expired.
+  }
+}
+
 async function request<T>(path: string, options: FetchOptions = {}): Promise<T> {
   const { params, baseUrl, ...fetchOptions } = options;
 
@@ -289,9 +310,11 @@ async function request<T>(path: string, options: FetchOptions = {}): Promise<T> 
       ? "The upstream service is temporarily unavailable. Please retry shortly."
       : errorText;
     if (response.status === 401) {
-      // Self-heal rather than leaving the user on a page where every
-      // panel fails silently and nothing offers a way back.
-      handleUnauthorized(path);
+      if (path.startsWith("/api/v1/copilot/") || path.startsWith("/api/v1/contextual/")) {
+        await checkAgentsUnauthorized(path, headers);
+      } else {
+        handleUnauthorized(path);
+      }
     }
     throw new ApiError(
       `API ${response.status} ${response.statusText} — ${path}`,
@@ -5447,11 +5470,12 @@ export interface CopilotChatResponse {
 
 export const copilotApi = {
   listConversations: () =>
-    request<{ conversations: CopilotConversation[] }>("/api/v1/copilot/conversations"),
+    request<{ conversations: CopilotConversation[] }>("/api/v1/copilot/conversations", { baseUrl: COPILOT_BASE }),
 
   getConversation: (id: string) =>
     request<{ id: string; title: string; messages: CopilotMessage[] }>(
-      `/api/v1/copilot/conversations/${id}`
+      `/api/v1/copilot/conversations/${id}`,
+      { baseUrl: COPILOT_BASE }
     ),
 
   /** One-shot chat call. UI should support optimistic append + rollback. */
@@ -5459,6 +5483,7 @@ export const copilotApi = {
     request<CopilotChatResponse>("/api/v1/copilot/chat", {
       method: "POST",
       body: JSON.stringify(req),
+      baseUrl: COPILOT_BASE,
     }),
 
   /**
@@ -5466,13 +5491,18 @@ export const copilotApi = {
    * `{ delta?: string, done?: boolean, citations?, suggestions? }`).
    * Callers should consume via `Response.body.getReader()`.
    */
-  streamChat: (req: CopilotChatRequest, signal?: AbortSignal) =>
-    fetch(`${API_BASE}/api/v1/copilot/chat/stream`, {
+  streamChat: async (req: CopilotChatRequest, signal?: AbortSignal) => {
+    const path = "/api/v1/copilot/chat/stream";
+    const headers = apiHeaders();
+    const response = await fetch(`${COPILOT_BASE}${path}`, {
       method: "POST",
-      headers: apiHeaders(),
+      headers,
       body: JSON.stringify(req),
       signal,
-    }),
+    });
+    if (response.status === 401) await checkAgentsUnauthorized(path, headers);
+    return response;
+  },
 };
 
 // ─── Ambient Copilot (contextual actions) ───────────────────────────────────

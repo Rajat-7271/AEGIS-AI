@@ -649,3 +649,70 @@ async def test_claim_alert_propagates_not_found_as_404(monkeypatch: pytest.Monke
     with pytest.raises(HTTPException) as exc:
         await claim_alert_route(alert_id=target_id, current_user=user, db=db)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_direct_alert_detail_isolated_over_http() -> None:
+    """Exercise the staging route and real SQL predicates with isolated test identities."""
+    from app.api.v1.deps import get_current_user, get_db
+    from app.db.database import Base
+    from app.models.audit import AuditLog
+    from app.scripts.staging_serve import ReadOnlyStaging
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.dialects.postgresql import INET, JSONB
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.compiler import compiles
+
+    @compiles(JSONB, "sqlite")
+    def _jsonb_sqlite(_type, _compiler, **_kwargs):
+        return "JSON"
+
+    @compiles(INET, "sqlite")
+    def _inet_sqlite(_type, _compiler, **_kwargs):
+        return "TEXT"
+
+    owner, peer = _user(), _user()
+    alert = _alert(owner.tenant_id, narrative="Synthetic alert detail")
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    app = FastAPI()
+    app.include_router(alerts_module.router, prefix="/api/v1")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def identity(request: Request) -> CurrentUser:
+        token = request.headers.get("Authorization")
+        if token == "Bearer owner":
+            return owner
+        if token == "Bearer peer":
+            return peer
+        raise HTTPException(status_code=401)
+
+    async def database():
+        async with sessions() as session:
+            yield session
+
+    app.dependency_overrides.update({get_current_user: identity, get_db: database})
+    path = f"/api/v1/alerts/{alert.id}"
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all, tables=[Alert.__table__, AuditLog.__table__])
+        async with sessions() as session:
+            session.add(alert)
+            await session.commit()
+        async with AsyncClient(transport=ASGITransport(app=ReadOnlyStaging(app)), base_url="http://local.test") as client:
+            own = await client.get(path, headers={"Authorization": "Bearer owner"})
+            assert own.status_code == 200
+            assert own.json()["id"] == str(alert.id)
+            assert own.json()["tenant_id"] == str(owner.tenant_id)
+            assert (await client.get(path)).status_code == 401
+
+            peer_headers = {"Authorization": "Bearer peer"}
+            denied = await client.get(path, headers=peer_headers)
+            spoofed = await client.get(
+                path, headers={**peer_headers, "X-Tenant-Id": str(owner.tenant_id)}, params={"tenant_id": str(owner.tenant_id)}
+            )
+            missing = await client.get(f"/api/v1/alerts/{uuid.uuid4()}", headers=peer_headers)
+            assert denied.status_code == spoofed.status_code == missing.status_code == 404
+            assert denied.json() == spoofed.json() == missing.json() == {"detail": "Alert not found"}
+    finally:
+        await engine.dispose()

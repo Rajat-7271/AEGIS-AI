@@ -22,7 +22,7 @@ class Tenant(Base):
     limits: Mapped[dict] = mapped_column(JSONB, default=dict)
     # MSSP hierarchy fields
     parent_tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=True, index=True)
-    mssp_role: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    mssp_role: Mapped[str] = mapped_column(String(50), nullable=False, server_default="standalone")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

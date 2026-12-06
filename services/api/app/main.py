@@ -397,10 +397,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # The lake's schema converges here for the same reason the graph's
     # does: CREATE TABLE IF NOT EXISTS is a no-op on an existing
     # deployment, so without this a new column never lands on one.
-    try:
-        await init_lake_schema()
-    except Exception as exc:  # noqa: BLE001 - the lake is not on the critical path
-        logger.warning("lake schema migration skipped", error=str(exc))
+    # The restricted staging API only gets a read credential. A separate
+    # operator identity must apply the lake schema before staging acceptance.
+    if os.environ.get("AISOC_STAGING_ONLY") != "1":
+        try:
+            await init_lake_schema()
+        except Exception as exc:  # noqa: BLE001 - the lake is not on the critical path
+            logger.warning("lake schema migration skipped", error=str(exc))
 
     # Auto-discover plugins from AISOC_PLUGINS_DIR
     try:

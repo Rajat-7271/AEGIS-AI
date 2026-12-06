@@ -167,7 +167,7 @@ const config: Config = {
         sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
         // VelvetEdge marketing typography — opt-in only. Console chrome keeps
-        // Inter / JetBrains Mono. Loaded via `next/font/google` from the
+        // Inter / JetBrains Mono. Loaded via `next/font/local` from the
         // landing `page.tsx` and `(marketing)/layout.tsx` so console pages
         // don't pay the network cost.
         'velvet-display': [

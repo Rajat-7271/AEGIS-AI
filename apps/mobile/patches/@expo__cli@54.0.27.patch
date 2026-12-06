@@ -1,0 +1,27 @@
+diff --git a/build/src/utils/npm.js b/build/src/utils/npm.js
+--- a/build/src/utils/npm.js
++++ b/build/src/utils/npm.js
+@@ -180,14 +180,18 @@
+     const { cwd, strip, name, fileList = [], filter } = props;
+     await (0, _dir.ensureDirectoryAsync)(cwd);
+     const hash = _crypto().default.createHash(props.checksumAlgorithm ?? 'md5');
+-    const transformStream = new (_stream()).PassThrough();
+-    transformStream.on('data', (chunk)=>{
+-        hash.update(chunk);
++    const transformStream = new (_stream()).Transform({
++        transform(chunk, _encoding, callback) {
++            hash.update(chunk);
++            callback(null, chunk);
++        }
+     });
+-    await pipeline(stream, transformStream, (0, _tar().extract)({
++    // tar 8 consumes a source and returns a promise instead of a writable.
++    await pipeline(stream, transformStream, (input)=>(0, _tar().extract)({
++        input,
+         cwd,
+         filter,
+-        onentry: (0, _createFileTransform.createEntryResolver)(name),
++        onEntry: (0, _createFileTransform.createEntryResolver)(name),
+         strip: strip ?? 1
+     }, fileList));
+     return hash.digest('hex');

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### BREAKING
+
+- Removed `POST /api/v1/windows-security/batch`. This retired pilot route could
+  still write directly to Core with a valid connector token while the dedicated
+  Windows receiver was offline. It now returns 404, including for a previously
+  valid token. Authenticated Windows event and receipt-status reads continue
+  to work. Future approved Windows intake uses the separate receipt receiver
+  and private delivery runner.
+
 ## [19.0.0] - 2026-10-12
 
 ### BREAKING

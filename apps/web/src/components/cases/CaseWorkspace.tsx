@@ -26,6 +26,7 @@ import { format, formatDistanceToNow } from "date-fns";
 import toast from "react-hot-toast";
 import {
   apiFetch,
+  ApiError,
   type AttackChainTimeline,
   type AttackChainWindow,
   type Case,
@@ -652,9 +653,13 @@ function CaseWorkspaceSession({ caseId }: { caseId: string }) {
       // structured panels that carried no caveat of their own, behind a toast
       // that is gone by the time anyone reads them. An analyst cannot tell
       // that verdict apart from one the agents actually produced.
-      const message = e instanceof Error ? e.message : "Could not reach the investigation service";
-      setInvestigationStatus("failed");
-      setInvestigationData({ status: "failed", error: message });
+      const unavailable = e instanceof ApiError && (e.status === 0 || e.status >= 500);
+      const status = unavailable ? "unavailable" : "failed";
+      const message = unavailable
+        ? "The investigation service could not confirm a launch."
+        : e instanceof Error ? e.message : "Could not start the investigation.";
+      setInvestigationStatus(status);
+      setInvestigationData({ status, error: message });
       setReportMd("");
       setInvestigating(false);
       toast.error(`Investigation could not start: ${message}`);
@@ -1373,10 +1378,12 @@ function InvestigationPanel({
     );
   }
 
-  if (status === "failed") {
+  if (status === "failed" || status === "unavailable") {
     return (
       <div className="rounded-xl border border-red-800/40 bg-red-900/10 p-5">
-        <p className="text-sm font-semibold text-red-300">Investigation failed</p>
+        <p className="text-sm font-semibold text-red-300">
+          {status === "unavailable" ? "Investigation unavailable" : "Investigation failed"}
+        </p>
         <p className="mt-1 text-xs text-slate-400">
           {String((data as { error?: string })?.error ?? "Unknown error")}
         </p>

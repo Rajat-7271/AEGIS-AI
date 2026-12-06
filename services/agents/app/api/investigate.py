@@ -204,20 +204,10 @@ async def _load_persisted_run(
                     "model_used": row["model_used"],
                     "error": row["error"],
                     "total_tokens": row["total_tokens"],
-                    "total_cost_usd": (
-                        float(row["total_cost_usd"])
-                        if row["total_cost_usd"] is not None
-                        else None
-                    ),
+                    "total_cost_usd": (float(row["total_cost_usd"]) if row["total_cost_usd"] is not None else None),
                     "iterations": row["iterations"],
-                    "started_at": (
-                        row["started_at"].isoformat() if row["started_at"] else None
-                    ),
-                    "completed_at": (
-                        row["completed_at"].isoformat()
-                        if row["completed_at"]
-                        else None
-                    ),
+                    "started_at": (row["started_at"].isoformat() if row["started_at"] else None),
+                    "completed_at": (row["completed_at"].isoformat() if row["completed_at"] else None),
                     "report_md": reports.get("report_md", ""),
                     "report_html": reports.get("report_html", ""),
                 }
@@ -229,6 +219,8 @@ async def _load_persisted_run(
         )
 
     return None
+
+
 _orch = InvestigatorOrchestrator()
 _router_orch = RouterOrchestrator()
 
@@ -389,15 +381,22 @@ async def _run_and_store(run_id: str, case_id: str, req: InvestigateRequest) -> 
                 tenant_id=req.tenant_id,
                 run_id=run_uuid,
             ):
-                if event.get("type") == "step":
+                event_type = event.get("type")
+                if _runs[run_id]["status"] in _TERMINAL_STATUSES:
+                    continue
+                state_data = event.get("state", {})
+                if event_type == "done" and (state_data.get("status") != "completed" or state_data.get("error")):
+                    event = {"error": state_data.get("error") or "Investigation did not complete."}
+                    event_type = "error"
+
+                if event_type == "step":
                     audit_log.append(event)
                     # Update the in-memory run so pollers see progress
                     _runs[run_id]["audit_log"] = audit_log
                     # Broadcast to realtime → WebSocket clients
                     await _emit_event(run_id, req.tenant_id, event)
 
-                elif event.get("type") == "done":
-                    state_data = event.get("state", {})
+                elif event_type == "done":
                     _runs[run_id].update(
                         {
                             "status": "completed",
@@ -422,9 +421,9 @@ async def _run_and_store(run_id: str, case_id: str, req: InvestigateRequest) -> 
                         },
                     )
 
-                elif event.get("type") == "error":
+                elif event_type == "error":
                     err_msg = event.get("error", "Unknown error")
-                    _runs[run_id].update({"status": "failed", "error": err_msg})
+                    await _fail_run(run_id, run_uuid, req.tenant_id, err_msg)
                     await _emit_event(
                         run_id,
                         req.tenant_id,
@@ -435,6 +434,9 @@ async def _run_and_store(run_id: str, case_id: str, req: InvestigateRequest) -> 
                             "data": {"status": "failed"},
                         },
                     )
+
+            if _runs[run_id]["status"] not in _TERMINAL_STATUSES:
+                await _fail_run(run_id, run_uuid, req.tenant_id, "Investigation ended without a result.")
 
     except TimeoutError as exc:
         # `asyncio.timeout` converts the cancellation it issued into
@@ -458,7 +460,7 @@ async def _run_and_store(run_id: str, case_id: str, req: InvestigateRequest) -> 
         # Through the same helper as the deadline: an exception escaping the
         # stream means the orchestrator's own `except` arm did not run, so
         # nothing else is going to close the ledger row either.
-        await _fail_run(run_id, run_uuid, req.tenant_id, str(exc))
+        await _fail_run(run_id, run_uuid, req.tenant_id, str(exc) or "Investigation failed.")
 
 
 # ---------------------------------------------------------------------------
@@ -474,6 +476,8 @@ async def launch_investigation(
     principal: ScopedPrincipal,
 ):
     """Launch a Pillar-1 autonomous investigation for a case."""
+    if not principal.delegated:
+        raise HTTPException(status_code=403, detail="Launch investigations through the case API.")
     body.tenant_id = str(scoped_tenant_or_403(principal, body.tenant_id))
     run_id = str(uuid4())
     _runs[run_id] = {
@@ -503,11 +507,7 @@ async def get_investigation(run_id: str, principal: ScopedPrincipal):
         raise HTTPException(status_code=404, detail="Run not found")
 
     # Strip large report fields from polling responses.
-    return {
-        key: value
-        for key, value in run.items()
-        if key not in ("report_md", "report_html", "tenant_id")
-    }
+    return {key: value for key, value in run.items() if key not in ("report_md", "report_html", "tenant_id")}
 
 
 @router.get("/investigations/{run_id}/report.md", response_class=PlainTextResponse)
@@ -609,10 +609,8 @@ async def stream_investigation(ws: WebSocket, run_id: str):
         return
 
     persisted_run = False
-    explicit_adhoc = bool(
-        ws.query_params.get("case_id") and ws.query_params.get("alert_summary")
-    )
-    if run is None and not explicit_adhoc:
+    explicit_adhoc = bool(ws.query_params.get("case_id") and ws.query_params.get("alert_summary"))
+    if run is None and not (explicit_adhoc and principal.delegated):
         run = await _load_persisted_run(run_id, principal)
         if run is None:
             await ws.close(code=1008, reason="run not found")

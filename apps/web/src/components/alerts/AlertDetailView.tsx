@@ -6,6 +6,7 @@ import useSWR from 'swr';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import {
+  ApiError,
   alertsApi,
   casesApi,
   ledgerApi,
@@ -806,7 +807,7 @@ export function AlertDetailView({ alertId }: { alertId: string }) {
   // the alert to an existing one before running a playbook.
   const [createCaseOpen, setCreateCaseOpen] = useState(false);
 
-  const { data: alert, isLoading, mutate } = useSWR(
+  const { data: alert, error, isLoading, mutate } = useSWR(
     ['alert', alertId],
     () => alertsApi.get(alertId),
     { fallbackData: demoFallback({ ...MOCK_ALERT, id: alertId, status }) }
@@ -822,7 +823,30 @@ export function AlertDetailView({ alertId }: { alertId: string }) {
     }
   };
 
-  if (isLoading || !alert) {
+  if (error || (!isLoading && !alert)) {
+    const accessMessages: Partial<Record<number, string>> = {
+      401: 'Sign in to view this alert.',
+      403: 'You do not have access to this alert.',
+      404: 'Alert not found.',
+    };
+    const accessMessage = error instanceof ApiError ? accessMessages[error.status] : undefined;
+
+    return (
+      <div role="alert" className="flex flex-col items-center justify-center gap-3 h-64 text-gray-300">
+        <p>{accessMessage ?? 'Could not load this alert.'}</p>
+        <div className="flex gap-4">
+          <Link href="/alerts" className="text-blue-300 hover:text-blue-200">Back to alerts</Link>
+          {!accessMessage && (
+            <button type="button" onClick={() => void mutate().catch(() => undefined)} className="text-blue-300 hover:text-blue-200">
+              Retry
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!alert) {
     return (
       <div className="flex items-center justify-center h-64 text-gray-500 animate-pulse">
         Loading alert...

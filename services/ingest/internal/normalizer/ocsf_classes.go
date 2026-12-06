@@ -208,10 +208,9 @@ var connectorOCSFClass = map[string]connectorClass{
 	// Category 1 — endpoint telemetry. The EDR products that return the
 	// vendor's own detections are findings and are listed further down.
 	// ---------------------------------------------------------------
-	// auditd and the Windows Security channel are syscall and event-log
-	// streams. Process creation is the dominant shape in both and the one
-	// the detection corpus reads; their file-operation records are the
-	// reason classFileSystemActivity is declared and not yet reached.
+	// Process Activity is the fallthrough for the auditd and Windows
+	// Security streams. The normalizer classifies Windows logon IDs as
+	// Authentication when the canonical envelope supplies the event ID.
 	"auditd":        {classUID: classProcessActivity},
 	"windows_event": {classUID: classProcessActivity},
 	// osquery results through FleetDM and osctrl are scheduled-query

@@ -116,6 +116,8 @@ async def lifespan(app: FastAPI):
             database=settings.clickhouse_database,
             user=settings.clickhouse_user,
             password=settings.clickhouse_password,
+            secure=settings.clickhouse_secure,
+            ca_certs=settings.clickhouse_ca_certs or None,
             batch_size=settings.lake_batch_size,
             batch_max_age_seconds=settings.lake_batch_max_age_seconds,
         )

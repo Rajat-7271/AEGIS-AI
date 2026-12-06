@@ -371,6 +371,12 @@ class FusionWorker:
             if self._lake is not None and await self._lake.write_event(payload):
                 _METRICS["laked"] += 1
 
+            # Receipt metadata for operational failures has no security evidence.
+            # Keep it in the lake and outside both detection engines and promotion.
+            if payload["ocsf_event"].get("windows_operational") is True:
+                _METRICS["not_promoted"] += 1
+                return
+
             # Depth 6.1 — the observed AI estate is built here rather than by
             # a separate worker reading the lake, for one reason: this is the
             # branch every normalized event already travels on the default
