@@ -4,6 +4,8 @@ import io
 import json
 import sys
 from collections import deque
+from contextlib import nullcontext
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -129,3 +131,71 @@ def test_optional_drain_requires_a_distinct_credential(wsgi_request, monkeypatch
     assert wsgi_request(PATH_INFO=route)[0] == 503
     monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", "synthetic-" + "b" * 32)
     assert wsgi_request(PATH_INFO=route)[0] == 401
+
+
+def test_hosted_receiver_admits_only_exact_synthetic_fixtures(wsgi_request, monkeypatch):
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_PROFILE", "hosted-synthetic")
+    monkeypatch.setenv("AEGIS_WINDOWS_DEVICE_ID", "synthetic-acceptance")
+    monkeypatch.setenv("AEGIS_WINDOWS_STAGING_READ_TOKEN", "reader-" + "b" * 32)
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_STATUS_DATABASE_URL", "synthetic-read-only")
+    monkeypatch.setattr(staging_epoch_wsgi, "validate_receipt_dsn", Mock())
+    monkeypatch.setattr(staging_epoch_wsgi, "configured_binding", Mock(return_value=("tenant", "connector")))
+    connect = Mock(return_value=nullcontext(object()))
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=connect))
+    store = Mock(return_value={"accepted": True, "last_record_id": 31})
+    monkeypatch.setattr(staging_epoch_wsgi, "accept_epoch_batch_postgres", store)
+    body = json.dumps(
+        {
+            "protocol_version": 2,
+            "device_id": "synthetic-acceptance",
+            "channel": "Security",
+            "source_epoch": "0" * 32,
+            "events": [
+                {
+                    "System": {
+                        "EventID": 4624,
+                        "Channel": "Security",
+                        "Computer": "synthetic-demo",
+                        "EventRecordID": 31,
+                        "TimeCreated": "2026-12-06T12:00:00Z",
+                        "Provider": "Microsoft-Windows-Security-Auditing",
+                    },
+                    "EventData": {},
+                }
+            ],
+        }
+    ).encode()
+
+    def upload(raw):
+        return wsgi_request(CONTENT_LENGTH=str(len(raw)), **{"wsgi.input": io.BytesIO(raw)})
+
+    assert upload(body) == (503, {"error": "synthetic_fixtures_not_configured"})
+    monkeypatch.setenv("AEGIS_WINDOWS_SYNTHETIC_BATCH_SHA256", sha256(body).hexdigest())
+    assert upload(body.replace(b"synthetic-demo", b"other-device")) == (403, {"error": "synthetic_fixture_required"})
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "genuine")
+    assert upload(body) == (503, {"error": "not_configured"})
+    monkeypatch.delenv("AEGIS_WINDOWS_RECEIPT_ORIGIN")
+    monkeypatch.setenv("AEGIS_WINDOWS_DEVICE_ID", "wrong-device")
+    assert upload(body) == (503, {"error": "not_configured"})
+    connect.assert_not_called()
+    store.assert_not_called()
+    monkeypatch.setenv("AEGIS_WINDOWS_DEVICE_ID", "synthetic-acceptance")
+    assert upload(body) == (200, {"accepted": True, "last_record_id": 31})
+    assert store.call_args.kwargs["synthetic"] is True
+
+
+def test_hosted_drain_cannot_enable_genuine_origin(wsgi_request, monkeypatch):
+    token = "drainer-" + "b" * 32
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_PROFILE", "hosted-synthetic")
+    monkeypatch.setenv("AEGIS_WINDOWS_FUSION_NORMALIZER", "unused")
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", token)
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_DELIVERY_DATABASE_URL", "unused")
+    monkeypatch.setenv("AEGIS_WINDOWS_DEVICE_ID", "synthetic-acceptance")
+    monkeypatch.setenv("AEGIS_WINDOWS_RECEIPT_ORIGIN", "genuine")
+    connect = Mock()
+    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(connect=connect))
+    assert wsgi_request(PATH_INFO="/internal/windows-receipts/drain", HTTP_AUTHORIZATION=f"Bearer {token}") == (
+        503,
+        {"error": "delivery_unavailable"},
+    )
+    connect.assert_not_called()

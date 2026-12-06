@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import deque
+from hashlib import sha256
 from hmac import compare_digest
 
 from receipt_detection_bridge import configured_binding, deliver_one, validate_receipt_dsn
@@ -21,6 +23,7 @@ from staging_receiver import MAX_REQUEST_BYTES, InvalidBatch, authorize
 logger = logging.getLogger(__name__)
 _request_times: deque[float] = deque()
 _rate_lock = threading.Lock()
+_HOSTED_SYNTHETIC = "hosted-synthetic"
 
 
 def _reply(start_response, status, payload):
@@ -42,10 +45,20 @@ def valid_token(token: str) -> bool:
     return len(token) >= 32 and token.isascii() and not any(c in token for c in "\r\n")
 
 
+def receipt_origin(profile: str, device: str) -> str:
+    origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
+    if profile == _HOSTED_SYNTHETIC:
+        if not device.startswith("synthetic-") or origin not in {"", "synthetic"}:
+            raise ValueError("Expected the dedicated synthetic device and origin")
+        return "synthetic"
+    return origin
+
+
 def _drain_one(environ, start_response):
     """One request claims at most one committed receipt through the delivery role."""
     normalizer = os.environ.get("AEGIS_WINDOWS_FUSION_NORMALIZER")
-    if os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE") != "production" or not normalizer:
+    profile = os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE", "")
+    if profile not in {"production", _HOSTED_SYNTHETIC} or not normalizer:
         return _reply(start_response, "404 Not Found", {"error": "not_found"})
     drain_token = os.environ.get("AEGIS_WINDOWS_RECEIPT_DRAIN_TOKEN", "")
     if not valid_token(drain_token) or drain_token in {
@@ -61,7 +74,8 @@ def _drain_one(environ, start_response):
         import psycopg
 
         dsn = os.environ["AEGIS_WINDOWS_RECEIPT_DELIVERY_DATABASE_URL"]
-        origin = os.environ["AEGIS_WINDOWS_RECEIPT_ORIGIN"]
+        device = os.environ["AEGIS_WINDOWS_DEVICE_ID"]
+        origin = receipt_origin(profile, device)
         binding = configured_binding()
         if binding is None or origin not in {"synthetic", "genuine"}:
             raise ValueError("Incomplete delivery binding")
@@ -69,7 +83,7 @@ def _drain_one(environ, start_response):
         with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
             delivered = deliver_one(
                 conn,
-                device=os.environ["AEGIS_WINDOWS_DEVICE_ID"],
+                device=device,
                 binding=binding,
                 endpoint=os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_URL"],
                 token=os.environ["AEGIS_WINDOWS_RECEIPT_INGEST_TOKEN"],
@@ -105,7 +119,10 @@ def application(environ, start_response):
     dsn = os.environ.get("AEGIS_WINDOWS_STAGING_DATABASE_URL", "")
     if not valid_token(token) or not device or not dsn:
         return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
-    production = os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE") == "production"
+    profile = os.environ.get("AEGIS_WINDOWS_RECEIPT_PROFILE", "")
+    if profile not in {"", "production", _HOSTED_SYNTHETIC}:
+        return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})
+    dedicated = bool(profile)
     auth = environ.get("HTTP_AUTHORIZATION", "")
     try:
         if not auth.startswith("Bearer "):
@@ -122,10 +139,10 @@ def application(environ, start_response):
         if len(_request_times) >= 60:
             return _reply(start_response, "429 Too Many Requests", {"error": "rate_limited"})
         _request_times.append(now)
-    if production:
+    if dedicated:
         status_dsn = os.environ.get("AEGIS_WINDOWS_RECEIPT_STATUS_DATABASE_URL", "")
-        origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
         try:
+            origin = receipt_origin(profile, device)
             if not read_token or not status_dsn or origin not in {"synthetic", "genuine"} or not configured_binding():
                 raise ValueError("Incomplete production receipt configuration")
             validate_receipt_dsn(dsn, "aegis_windows_receipts")
@@ -141,7 +158,7 @@ def application(environ, start_response):
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5, prepare_threshold=None) as conn:
                 with conn.transaction(), conn.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    if production:
+                    if dedicated:
                         cursor.execute(
                             "SELECT pg_has_role(current_user, 'aegis_windows_receipt_status', 'USAGE') "
                             "AND NOT has_table_privilege(current_user, 'windows_pilot.security_events_v2', 'INSERT') "
@@ -216,7 +233,7 @@ def application(environ, start_response):
                         "FROM pg_roles r CROSS JOIN pg_class c "
                         "WHERE r.rolname=current_user "
                         "AND c.oid='windows_pilot.security_events_v2'::regclass",
-                        (not production,),
+                        (not dedicated,),
                     )
                     ready = cursor.fetchone()[0] is True
             if not ready:
@@ -284,6 +301,12 @@ def application(environ, start_response):
         raw = environ["wsgi.input"].read(length)
         if len(raw) != length:
             raise InvalidBatch("Truncated request")
+        if profile == _HOSTED_SYNTHETIC:
+            fixture_hashes = os.environ.get("AEGIS_WINDOWS_SYNTHETIC_BATCH_SHA256", "").split(",")
+            if not 1 <= len(fixture_hashes) <= 8 or any(not re.fullmatch(r"[0-9a-f]{64}", entry) for entry in fixture_hashes):
+                return _reply(start_response, "503 Service Unavailable", {"error": "synthetic_fixtures_not_configured"})
+            if sha256(raw).hexdigest() not in fixture_hashes:
+                return _reply(start_response, "403 Forbidden", {"error": "synthetic_fixture_required"})
         payload = json.loads(raw)
         if not isinstance(payload, dict) or payload.get("device_id") != device:
             return _reply(start_response, "403 Forbidden", {"error": "device_mismatch"})
@@ -295,7 +318,7 @@ def application(environ, start_response):
 
         try:
             binding = configured_binding()
-            origin = os.environ.get("AEGIS_WINDOWS_RECEIPT_ORIGIN", "")
+            origin = receipt_origin(profile, device)
             synthetic = {"": None, "genuine": False, "synthetic": True}[origin]
         except (KeyError, ValueError):
             return _reply(start_response, "503 Service Unavailable", {"error": "not_configured"})

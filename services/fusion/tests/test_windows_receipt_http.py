@@ -128,3 +128,14 @@ def test_factory_refuses_unverified_database_tls(monkeypatch):
         monkeypatch.setenv("DATABASE_URL", f"postgresql://app@synthetic.invalid/database?{query}")
         with pytest.raises(ValueError, match="verified TLS"):
             create_app()
+
+
+def test_fusion_rejects_genuine_provenance_in_synthetic_service():
+    event = normalized_receipt("Security", 1102, "Microsoft-Windows-Eventlog")
+    raw = json.loads(event["ocsf_event"]["raw_data"])
+    raw["raw_event"]["synthetic"] = False
+    event["ocsf_event"]["raw_data"] = json.dumps(raw)
+    fake_sink = SimpleNamespace(persist=AsyncMock(), stop=AsyncMock())
+    with TestClient(build_app(_TENANT, _CONNECTOR, _TOKEN, fake_sink)) as client:
+        assert client.post(_PATH, json=event, headers=_HEADERS).status_code == 403
+    fake_sink.persist.assert_not_awaited()

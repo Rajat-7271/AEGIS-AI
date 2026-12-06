@@ -36,10 +36,13 @@ def create_app() -> FastAPI:
         or parse_qs(parsed.query, keep_blank_values=True).get("sslmode") != ["verify-full"]
     ):
         raise ValueError("Windows Fusion requires a PostgreSQL URL with verified TLS.")
-    return build_app(tenant, connector, token, AlertSink(database_url, pool_size=1, tenant_scope=tenant))
+    origin = environ.get("AISOC_WINDOWS_FUSION_ORIGIN", "synthetic")
+    if origin not in {"synthetic", "genuine"}:
+        raise ValueError("An explicit Windows Fusion origin is required.")
+    return build_app(tenant, connector, token, AlertSink(database_url, pool_size=1, tenant_scope=tenant), origin=origin)
 
 
-def build_app(tenant: str, connector: str, token: str, sink: AlertSink) -> FastAPI:
+def build_app(tenant: str, connector: str, token: str, sink: AlertSink, *, origin: str = "synthetic") -> FastAPI:
     detector = DetectionEngine()
     scorer = ConfidenceScorer()
     persistence_lock = asyncio.Lock()
@@ -105,6 +108,8 @@ def build_app(tenant: str, connector: str, token: str, sink: AlertSink) -> FastA
                 raise ValueError("Unexpected provenance")
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
             raise HTTPException(422, "Invalid Windows receipt provenance") from exc
+        if metadata["synthetic"] != (origin == "synthetic"):
+            raise HTTPException(403, "Receipt outside the configured origin")
         if operational:
             return {"acknowledged": True, "alerts": []}
 
