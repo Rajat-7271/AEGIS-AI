@@ -184,3 +184,41 @@ def test_the_nl_query_llm_path_can_resolve_its_imports() -> None:
     assert callable(api_wrapper)
     assert chat_completions_url().endswith("/chat/completions")
     assert resolve_model_alias("nl")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", ["disabled", "", "enabeld"])
+async def test_deployment_policy_refuses_even_configured_provider(monkeypatch, setting) -> None:
+    from app.core.model_egress import ModelEgressDisabled
+
+    monkeypatch.setenv("AISOC_MODEL_EGRESS", setting)
+    client = _Recorder()
+    with pytest.raises(ModelEgressDisabled):
+        await safe_chat_completions_request(
+            api_key="synthetic-credential",
+            model="synthetic-model",
+            url="https://provider.invalid/v1/chat/completions",
+            messages=[{"role": "user", "content": "Explain a synthetic test event."}],
+            client=client,
+        )
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_disabled_provider_probes_and_embeddings_do_not_connect(monkeypatch) -> None:
+    from app.services import llm_credential_probe, llm_runtime, semantic_memory
+
+    def unexpected_network(*args, **kwargs):
+        pytest.fail("a disabled model path tried to connect")
+
+    monkeypatch.setenv("AISOC_MODEL_EGRESS", "disabled")
+    monkeypatch.setattr(httpx, "AsyncClient", unexpected_network)
+    monkeypatch.setattr(llm_credential_probe, "validate_outbound_url", unexpected_network)
+    credential = await llm_credential_probe.probe_credential(
+        provider="custom", base_url="https://provider.invalid", model="synthetic-model", api_key="synthetic-credential"
+    )
+    assert credential.outcome == "refused"
+    assert "disabled" in credential.detail
+    assert "disabled" in (await llm_runtime.probe()).detail
+    with pytest.raises(semantic_memory.EmbeddingsUnavailable, match="disabled"):
+        await semantic_memory.embed(["synthetic test"])

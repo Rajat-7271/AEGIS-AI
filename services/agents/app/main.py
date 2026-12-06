@@ -22,6 +22,7 @@ from app.api.playbooks import waits_router as playbook_waits_router
 from app.api.replay_router import router as replay_router
 from app.api.router import router
 from app.api.triage import router as triage_router
+from app.core.model_egress import model_egress_disabled
 from app.core.telemetry import instrument_app
 from app.drain import DrainMiddleware, drain_controller, run_drain_workers
 
@@ -90,7 +91,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Embed into Qdrant for RAG (only if configured)
     qdrant_url = os.getenv("QDRANT_URL", "")
     openai_key = os.getenv("OPENAI_API_KEY", "")
-    if qdrant_url and openai_key:
+    if qdrant_url and openai_key and not model_egress_disabled():
         try:
             await embed_techniques_into_qdrant(
                 qdrant_url=qdrant_url,

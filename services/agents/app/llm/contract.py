@@ -35,6 +35,7 @@ from typing import Any
 from langchain_core.messages import AIMessage
 
 from app.core.cost_telemetry import record_llm_call
+from app.core.model_egress import require_model_egress
 from app.llm.response_cache import ResponseCache
 
 # Wave 1 — content-addressed response cache in the LLM hot path. Identical
@@ -104,6 +105,7 @@ async def safe_ainvoke(llm: Any, messages: Iterable[Any], **kwargs: Any) -> Any:
     (or :func:`safe_astream` for streaming) so the contract is uniformly
     enforced. Raises :class:`LLMContractViolation` on contract breach.
     """
+    require_model_egress()
     materialised = list(messages)
     LLMInputContract.validate(materialised)
 
@@ -148,6 +150,7 @@ async def safe_ainvoke(llm: Any, messages: Iterable[Any], **kwargs: Any) -> Any:
 
 async def safe_astream(llm: Any, messages: Iterable[Any], **kwargs: Any):
     """Streaming variant of :func:`safe_ainvoke` that yields chunks."""
+    require_model_egress()
     materialised = list(messages)
     LLMInputContract.validate(materialised)
     egress = egress_privacy.open_session(
@@ -219,6 +222,7 @@ async def safe_chat_completions_request(
     * ``httpx.HTTPError`` for transport / non-2xx responses (callers
       decide whether to fall back).
     """
+    require_model_egress()
     if not api_key:
         raise ValueError("api_key is required for safe_chat_completions_request")
 

@@ -12,6 +12,7 @@ import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.core.model_egress import model_egress_disabled
 from app.graph.runner import run_full_investigation
 from app.hunt.agent import run_hunt
 from app.investigator import ledger as ledger_module
@@ -98,11 +99,14 @@ async def start_investigation(
     principal: ScopedPrincipal,
 ):
     """Start a new automated investigation for an incident."""
+    tenant_id = scoped_tenant_or_403(principal, request.tenant_id)
+    if model_egress_disabled():
+        raise HTTPException(status_code=503, detail="Model requests are disabled on this deployment.")
     run_id = str(uuid4())
     state = InvestigationState(
         run_id=UUID(run_id),
         incident_id=request.incident_id,
-        tenant_id=scoped_tenant_or_403(principal, request.tenant_id),
+        tenant_id=tenant_id,
         task=request.task,
         alert_summary=request.alert_summary,
         raw_alert=request.raw_alert,

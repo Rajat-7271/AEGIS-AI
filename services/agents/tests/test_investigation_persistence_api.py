@@ -392,3 +392,26 @@ async def test_agent_run_polling_hides_tenant_id_and_keeps_response_fields(
     response = await agent_runs_mod.get_investigation(RUN_ID, principal)
 
     assert response == {"status": "completed", "result": {"findings": ["one"]}}
+
+
+def test_disabled_model_policy_refuses_new_investigations(setup_api, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _ = setup_api
+    monkeypatch.setenv("AISOC_MODEL_EGRESS", "disabled")
+    principal = TenantPrincipal(tenant_ids=frozenset({TENANT_A}), subject="service", delegated=True)
+    client.app.dependency_overrides[require_console_or_service_auth] = lambda: principal
+
+    async def authenticate_ws(_ws):
+        return principal
+
+    monkeypatch.setattr(investigate_mod, "_ws_principal", authenticate_ws)
+    response = client.post(
+        "/api/v1/cases/synthetic/investigate",
+        json={"alert_summary": "synthetic evidence", "tenant_id": str(TENANT_A)},
+    )
+    assert response.status_code == 503
+    assert investigate_mod._runs == {}
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(f"/api/v1/investigations/{RUN_ID}/stream?case_id=synthetic&alert_summary=synthetic"):
+            pytest.fail("a disabled deployment accepted an ad-hoc investigation")
+    assert exc.value.code == 1008
