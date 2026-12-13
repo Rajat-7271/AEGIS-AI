@@ -1379,6 +1379,8 @@ function InvestigationPanel({
   }
 
   if (status === "failed" || status === "unavailable") {
+    const recordedSteps = (data?.audit_log as LiveStep[] | undefined) ?? [];
+    const partialSteps = recordedSteps.length >= liveSteps.length ? recordedSteps : liveSteps;
     return (
       <div className="rounded-xl border border-red-800/40 bg-red-900/10 p-5">
         <p className="text-sm font-semibold text-red-300">
@@ -1387,9 +1389,9 @@ function InvestigationPanel({
         <p className="mt-1 text-xs text-slate-400">
           {String((data as { error?: string })?.error ?? "Unknown error")}
         </p>
-        {liveSteps.length > 0 && (
+        {partialSteps.length > 0 && (
           <div className="mt-3">
-            <LiveStepsFeed steps={liveSteps} />
+            <LiveStepsFeed steps={partialSteps} />
           </div>
         )}
       </div>
@@ -2153,7 +2155,7 @@ function LiveStepsFeed({ steps }: { steps: LiveStep[] }) {
     <div className="rounded-lg border border-slate-800/60 bg-slate-950/60 overflow-hidden">
       <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-800/60">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-          Live agent steps
+          Agent steps
         </span>
         <span className="text-[10px] text-slate-600">{steps.length} events</span>
       </div>

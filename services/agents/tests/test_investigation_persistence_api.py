@@ -22,6 +22,7 @@ def setup_api(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, dict[str, An
     state: dict[str, Any] = {
         "runs": {},
         "artifacts": {},
+        "events": {},
         "tenant_id": TENANT_A,
         "rls_tenants": [],
         "active_tenant": None,
@@ -52,7 +53,8 @@ def setup_api(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, dict[str, An
             assert "WHERE run_id = $1" in query
             assert "AND tenant_id = $2" in query
             assert state["active_tenant"] == tenant_id
-            return state["artifacts"].get((run_id, tenant_id), [])
+            table = "events" if "FROM investigation_events" in query else "artifacts"
+            return state[table].get((run_id, tenant_id), [])
 
     class Pool:
         async def __aenter__(self) -> Connection:
@@ -117,6 +119,46 @@ def test_completed_run_is_retrieved_after_memory_state_is_lost(setup_api) -> Non
     assert markdown.text == "Incident report"
     assert html.status_code == 200
     assert html.text == "<html>Incident report</html>"
+
+
+def test_timed_out_run_returns_saved_steps_after_memory_state_is_lost(setup_api) -> None:
+    client, state = setup_api
+    run_key = (uuid.UUID(RUN_ID), TENANT_A)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
+    state["runs"][run_key] = {
+        "id": uuid.UUID(RUN_ID),
+        "tenant_id": TENANT_A,
+        "case_id": "case-123",
+        "status": "failed",
+        "alert_summary": "Synthetic alert",
+        "raw_alert": {},
+        "model_used": None,
+        "error": "Investigation exceeded its wall-clock budget.",
+        "total_tokens": None,
+        "total_cost_usd": None,
+        "iterations": 0,
+        "started_at": ts,
+        "completed_at": ts,
+    }
+    step = {
+        "seq": 2,
+        "ts": ts,
+        "kind": "recon",
+        "agent": "ReconAgent",
+        "summary": "Recon completed",
+        "duration_ms": 1250,
+    }
+    state["events"][run_key] = [step]
+
+    response = client.get(f"/api/v1/investigations/{RUN_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["audit_log"] == [{**step, "ts": ts.isoformat()}]
+    assert client.get(f"/api/v1/investigations/{RUN_ID}/report.md").status_code == 409
+
+    state["tenant_id"] = TENANT_B
+    assert client.get(f"/api/v1/investigations/{RUN_ID}").status_code == 404
 
 
 def test_missing_persisted_run_returns_404(setup_api) -> None:
