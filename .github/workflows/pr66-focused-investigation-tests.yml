@@ -51,8 +51,8 @@ jobs:
           ref: 3889ebccb2d07a67ba35413776de6c66c30b508e
           persist-credentials: false
           fetch-depth: 3
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babce0c15c1
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
       - run: pnpm --filter @aisoc/web... install --frozen-lockfile
