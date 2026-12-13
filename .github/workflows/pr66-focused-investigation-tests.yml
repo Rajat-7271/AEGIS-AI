@@ -16,7 +16,7 @@ jobs:
         with:
           ref: f5a5a3f1df2e1e6c469d241a55670900ce1a62fc
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.11'
