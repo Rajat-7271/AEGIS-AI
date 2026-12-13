@@ -148,6 +148,8 @@ def _get_in_memory_run(run_id: str, principal: TenantPrincipal) -> dict[str, Any
 async def _load_persisted_run(
     run_id: str,
     principal: TenantPrincipal,
+    *,
+    include_failed_steps: bool = False,
 ) -> dict[str, Any] | None:
     """Load an investigation from the ledger within the caller's tenant scope."""
     if principal.is_empty:
@@ -195,6 +197,19 @@ async def _load_persisted_run(
                         tenant_id,
                     )
 
+                    failed_steps: list[Any] = []
+                    if include_failed_steps and row["status"] == "failed":
+                        failed_steps = await conn.fetch(
+                            """
+                            SELECT seq, ts, kind, agent, summary, duration_ms
+                            FROM investigation_events
+                            WHERE run_id = $1 AND tenant_id = $2
+                            ORDER BY seq
+                            """,
+                            parsed_run_id,
+                            tenant_id,
+                        )
+
                 reports = {item["kind"]: item["content"] for item in artifacts}
                 return {
                     "run_id": str(row["id"]),
@@ -211,6 +226,17 @@ async def _load_persisted_run(
                     "completed_at": (row["completed_at"].isoformat() if row["completed_at"] else None),
                     "report_md": reports.get("report_md", ""),
                     "report_html": reports.get("report_html", ""),
+                    "audit_log": [
+                        {
+                            "seq": step["seq"],
+                            "ts": step["ts"].isoformat(),
+                            "kind": step["kind"],
+                            "agent": step["agent"],
+                            "summary": step["summary"],
+                            "duration_ms": step["duration_ms"],
+                        }
+                        for step in failed_steps
+                    ],
                 }
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -505,7 +531,7 @@ async def get_investigation(run_id: str, principal: ScopedPrincipal):
     """Poll investigation status and results."""
     run = _get_in_memory_run(run_id, principal)
     if run is None:
-        run = await _load_persisted_run(run_id, principal)
+        run = await _load_persisted_run(run_id, principal, include_failed_steps=True)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
