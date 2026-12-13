@@ -42,7 +42,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   };
 });
 
-import type { Alert } from '@/lib/api';
+import { ApiError, type Alert } from '@/lib/api';
 import { AlertDetailView } from './AlertDetailView';
 import { alertSeverityToCaseSeverity } from './CreateCaseModal';
 
@@ -121,5 +121,39 @@ describe('the mapping has exactly one definition', () => {
     expect(alertSeverityToCaseSeverity('medium')).toBe('medium');
     expect(alertSeverityToCaseSeverity('low')).toBe('low');
     expect(alertSeverityToCaseSeverity('info')).toBe('low');
+  });
+});
+
+describe('recovering from an investigation launch failure', () => {
+  it('explains paused model requests and links to the created case', async () => {
+    investigate.mockRejectedValueOnce(
+      new ApiError(
+        'API 503',
+        503,
+        JSON.stringify({ detail: JSON.stringify({ detail: 'Model requests are disabled on this deployment.' }) }),
+      ),
+    );
+
+    await launchInvestigation('alert-paused', 'critical');
+
+    expect(await screen.findByText('AI investigations are paused on this deployment.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open case' }).getAttribute('href')).toBe('/cases/c1');
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('retries an unavailable investigation service with the same case', async () => {
+    investigate.mockRejectedValueOnce(
+      new ApiError('API 503', 503, JSON.stringify({ detail: 'Agents service unavailable.' })),
+    );
+
+    await launchInvestigation('alert-retry', 'critical');
+    expect(await screen.findByText('The investigation service is temporarily unavailable. Please retry shortly.')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: /start ai investigation/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/cases/c1?tab=ledger'));
+    expect(createCase).toHaveBeenCalledTimes(1);
+    expect(investigate).toHaveBeenCalledTimes(2);
+    expect(investigate.mock.calls.map(([id]) => id)).toEqual(['c1', 'c1']);
   });
 });

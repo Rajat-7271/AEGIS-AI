@@ -376,6 +376,7 @@ function AIInvestigation({
   const router = useRouter();
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [caseId, setCaseId] = useState<string | null>(null);
 
   // Investigations are owned by a case, not by a bare alert: the agent writes
   // its prompts, tool calls and rationale into that case's ledger, and the case
@@ -392,31 +393,32 @@ function AIInvestigation({
   const startInvestigation = async () => {
     setIsRunning(true);
     setError(null);
+    let investigationCaseId = caseId;
     try {
-      // `alertIds` is the part that matters. The API reads it to load the
-      // alerts' real `raw_event` payloads and sends those to the agent as
-      // `raw_alert`; it used to forward only the string below, so the
-      // forensic agent reasoned over a restated headline while auto-triage --
-      // the same agent, the other entry point -- got the whole event.
-      const createdCase = await casesApi.create({
-        title: alertTitle ? `Investigation — ${alertTitle}` : `Investigation — alert ${alertId}`,
-        description: alertTitle ? `Opened from alert: ${alertTitle}` : `Opened from alert ${alertId}`,
-        alertIds: [alertId],
-        // Omitting this let the server default to `medium`, so a critical
-        // alert opened a medium case. The same mapping the promotion modal
-        // uses, because cases have no `info` tier.
-        severity: alertSeverity ? alertSeverityToCaseSeverity(alertSeverity) : undefined,
-      });
-      // A note about *why*, not a substitute for the evidence. The API
-      // prepends this to what it assembled rather than using it instead.
-      await casesApi.investigate(createdCase.id, 'Opened from the alert detail view by an analyst.');
-      router.push(`/cases/${createdCase.id}?tab=ledger`);
+      if (!investigationCaseId) {
+        // Linking the alert lets the case API assemble evidence from its raw event.
+        const createdCase = await casesApi.create({
+          title: alertTitle ? `Investigation — ${alertTitle}` : `Investigation — alert ${alertId}`,
+          description: alertTitle ? `Opened from alert: ${alertTitle}` : `Opened from alert ${alertId}`,
+          alertIds: [alertId],
+          severity: alertSeverity ? alertSeverityToCaseSeverity(alertSeverity) : undefined,
+        });
+        investigationCaseId = createdCase.id;
+        setCaseId(investigationCaseId);
+      }
+      await casesApi.investigate(investigationCaseId, 'Opened from the alert detail view by an analyst.');
+      router.push(`/cases/${investigationCaseId}?tab=ledger`);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not start the investigation. Check that the agents service is reachable.',
-      );
+      if (investigationCaseId && err instanceof ApiError && err.status === 503) {
+        // Core forwards the Agents error message in the response detail.
+        setError(
+          err.body.includes('Model requests are disabled on this deployment.')
+            ? 'AI investigations are paused on this deployment.'
+            : 'The investigation service is temporarily unavailable. Please retry shortly.',
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not start the investigation.');
+      }
       setIsRunning(false);
     }
   };
@@ -433,6 +435,11 @@ function AIInvestigation({
       {error && (
         <div className="mb-4 rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
           {error}
+          {caseId && (
+            <Link href={`/cases/${caseId}`} className="ms-2 underline">
+              Open case
+            </Link>
+          )}
         </div>
       )}
 
@@ -1056,6 +1063,7 @@ export function AlertDetailView({ alertId }: { alertId: string }) {
           <div className="space-y-4">
             <Section title="AI Investigation">
               <AIInvestigation
+                key={alertId}
                 alertId={alertId}
                 alertTitle={alert?.title}
                 alertSeverity={alert?.severity}
