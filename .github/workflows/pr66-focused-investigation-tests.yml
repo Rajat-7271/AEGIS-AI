@@ -14,8 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: c8a410565077aab824ede7794e6630548c04bc96
+          ref: 3889ebccb2d07a67ba35413776de6c66c30b508e
           persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.11'
@@ -25,13 +26,20 @@ jobs:
           python -m pip install --disable-pip-version-check --no-deps -r "${RUNNER_TEMP}/agents.lock.txt"
       - name: Run focused Agents tests
         working-directory: services/agents
-        env:
-          AISOC_MODEL_EGRESS: disabled
         run: >-
           python -m pytest -q
           tests/test_investigation_persistence_api.py
           tests/test_investigation_run_deadline.py
           tests/test_investigation_run_reaper.py
+      - name: Confirm the regression fails without the PR
+        working-directory: services/agents
+        run: |
+          git show 71d50df0cae56c8000135039287ee3ced9d1b83a:services/agents/app/api/investigate.py > app/api/investigate.py
+          result=0
+          python -m pytest -q tests/test_investigation_persistence_api.py::test_timed_out_run_returns_saved_steps_after_memory_state_is_lost > "${RUNNER_TEMP}/pr66-negative.log" 2>&1 || result=$?
+          cat "${RUNNER_TEMP}/pr66-negative.log"
+          test "$result" -eq 1
+          grep -F "KeyError: 'audit_log'" "${RUNNER_TEMP}/pr66-negative.log"
 
   web:
     name: Case workspace tests
@@ -40,8 +48,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: c8a410565077aab824ede7794e6630548c04bc96
+          ref: 3889ebccb2d07a67ba35413776de6c66c30b508e
           persist-credentials: false
+          fetch-depth: 3
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babce0c15c1
         with:
