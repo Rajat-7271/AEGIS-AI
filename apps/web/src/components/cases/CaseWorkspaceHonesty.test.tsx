@@ -66,13 +66,17 @@ const casesApi = vi.hoisted(() => ({
 }));
 const apiFetch = vi.hoisted(() => vi.fn());
 
-vi.mock('@/lib/api', () => ({
-  __esModule: true,
-  apiFetch,
-  casesApi,
-  graphApi: { getCaseAttackPath: vi.fn() },
-  realtimeApi: { ticket: vi.fn().mockRejectedValue(new Error('no ticket')) },
-}));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const { ApiError } = await importOriginal<typeof import('@/lib/api')>();
+  return {
+    __esModule: true,
+    ApiError,
+    apiFetch,
+    casesApi,
+    graphApi: { getCaseAttackPath: vi.fn() },
+    realtimeApi: { ticket: vi.fn().mockRejectedValue(new Error('no ticket')) },
+  };
+});
 
 vi.mock('next/link', () => ({
   __esModule: true,
@@ -350,13 +354,24 @@ describe('a failed investigation is not reported as a completed one', () => {
       ],
     });
 
-    render(<CaseWorkspace caseId={CASE_ID} />);
+    const prototype = HTMLElement.prototype;
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView');
+    Object.defineProperty(prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    try {
+      render(<CaseWorkspace caseId={CASE_ID} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Investigation: failed' }));
-    expect(await screen.findByText('Investigation failed')).toBeInTheDocument();
-    expect(screen.getByText('Agent execution failed')).toBeInTheDocument();
-    expect(await screen.findByText('Saved recon step')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /view full report/i })).not.toBeInTheDocument();
+      await userEvent.click(await screen.findByRole('button', { name: 'Investigation: failed' }));
+      expect(await screen.findByText('Investigation failed')).toBeInTheDocument();
+      expect(screen.getByText('Agent execution failed')).toBeInTheDocument();
+      expect(await screen.findByText('Saved recon step')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /view full report/i })).not.toBeInTheDocument();
+    } finally {
+      if (scrollDescriptor) {
+        Object.defineProperty(prototype, 'scrollIntoView', scrollDescriptor);
+      } else {
+        Reflect.deleteProperty(prototype, 'scrollIntoView');
+      }
+    }
   });
 });
 
